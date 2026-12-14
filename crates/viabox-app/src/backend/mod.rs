@@ -271,7 +271,7 @@ impl Backend {
 impl Worker {
     pub(crate) fn install(&self, cx: &mut App) {
         cx.set_global(self.backend.clone());
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             let (tx, rx) = async_channel::bounded(1);
             std::thread::spawn(move || {
@@ -332,7 +332,7 @@ pub(crate) fn set_language(cx: &mut App, language: crate::i18n::Language) {
     cx.refresh_windows();
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn set_auto_launch(cx: &mut App, enabled: bool) {
     let window = cx.active_window();
     let task = cx

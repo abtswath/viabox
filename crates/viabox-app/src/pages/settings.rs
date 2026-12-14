@@ -774,7 +774,7 @@ fn settings_panel(
             |prefs, value| prefs.public_ip_url = viabox_core::public_ip_url(&value).into(),
         ));
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     let application = application.item(SettingItem::new(
         tr("settings.autostart"),
         SettingField::switch(

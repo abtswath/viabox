@@ -3,6 +3,9 @@
 rust_i18n::i18n!("locales", fallback = "en");
 
 mod app;
+#[cfg(target_os = "linux")]
+#[path = "platform/linux/autostart.rs"]
+mod autostart;
 #[cfg(windows)]
 #[path = "platform/windows/autostart.rs"]
 mod autostart;

@@ -572,6 +572,7 @@ builtin:
   cn_dns: "Use direct DNS for mainland China domains"
 
 error:
+  linux_autostart: "Could not update the user autostart file."
   node_test: "Node test failed"
   permission: "Permission denied. Check your access rights."
   not_found: "File not found. Check the path."

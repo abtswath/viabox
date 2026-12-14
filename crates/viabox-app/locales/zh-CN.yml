@@ -572,6 +572,7 @@ builtin:
   cn_dns: "中国大陆域名使用直连 DNS"
 
 error:
+  linux_autostart: "无法更新当前用户的登录自启文件。"
   node_test: "节点测试失败"
   permission: "权限不足，请检查访问权限"
   not_found: "找不到所需文件，请检查路径"
