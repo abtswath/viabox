@@ -12,7 +12,7 @@
 - TUN mode and system proxy support.
 - Automatic routing, direct and global proxy modes.
 - Configurable DNS, hosts and sing-box JSON extensions.
-- Historical traffic statistics by domain, node and rule.
+- Historical traffic statistics by domain, node, rule and process.
 - Real-time connection monitoring and management.
 - Log viewing, filtering and searching.
 - System tray and launch at startup.

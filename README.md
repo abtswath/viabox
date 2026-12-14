@@ -8,7 +8,7 @@ ViaBox is a [sing-box](https://github.com/SagerNet/sing-box) GUI for Windows and
 - Combine nodes from multiple subscriptions in one strategy group and test latency and download speed.
 - Configure routing, DNS, hosts and TUN in the GUI, with custom JSON for advanced options.
 - Update subscriptions and rule sets on a schedule.
-- Inspect live connections and logs, and explore traffic history stored locally.
+- Inspect live connections and logs. Review local traffic by domain, node, rule or executable path.
 
 ## Download
 

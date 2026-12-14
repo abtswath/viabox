@@ -64,6 +64,7 @@ impl Counters {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ConnectionLabels {
     pub domain: Option<String>,
+    pub process: Option<String>,
     pub destination: String,
     pub rule: Option<String>,
     pub outbound: String,
@@ -89,6 +90,7 @@ pub enum Dimension {
     Hour,
     Day,
     Domain,
+    Process,
     Destination,
     Rule,
     Group,
@@ -119,6 +121,7 @@ pub struct Query {
     pub from_ms: Option<i64>,
     pub until_ms: Option<i64>,
     pub domain: Option<String>,
+    pub process: Option<String>,
     pub destination: Option<String>,
     pub rule: Option<String>,
     pub group: Option<String>,
@@ -188,11 +191,11 @@ impl TrafficStore {
             [before],
         )?;
         if count > 0 {
-            tx.execute_batch("INSERT INTO traffic_hourly
-                SELECT hour_start(minute_ms),domain,destination,rule,outbound,chain,groups,sum(t.upload),sum(t.download)
+            tx.execute_batch("INSERT INTO traffic_hourly (minute_ms,domain,destination,rule,outbound,chain,groups,process,upload,download)
+                SELECT hour_start(minute_ms),domain,destination,rule,outbound,chain,groups,process,sum(t.upload),sum(t.download)
                 FROM traffic_minutes t JOIN connections c USING(epoch,id)
                 WHERE t.rowid IN (SELECT rid FROM batch)
-                GROUP BY 1,2,3,4,5,6,7
+                GROUP BY 1,2,3,4,5,6,7,8
                 ON CONFLICT DO UPDATE SET upload=upload+excluded.upload,download=download+excluded.download;
                 DELETE FROM traffic_minutes WHERE rowid IN (SELECT rid FROM batch);")?;
         }
@@ -230,7 +233,7 @@ impl TrafficStore {
     }
 
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
-        let db = Connection::open(path)?;
+        let mut db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(5))?;
         db.execute_batch(
             "PRAGMA foreign_keys = ON;
@@ -271,12 +274,6 @@ impl TrafficStore {
                 outbound TEXT NOT NULL, chain TEXT NOT NULL, groups TEXT NOT NULL,
                 upload INTEGER NOT NULL, download INTEGER NOT NULL
              );
-             CREATE UNIQUE INDEX IF NOT EXISTS hourly_key ON traffic_hourly
-                (minute_ms, ifnull(domain,''), destination, ifnull(rule,''), outbound, chain, groups);
-             CREATE VIEW IF NOT EXISTS traffic AS
-                SELECT minute_ms,domain,destination,rule,outbound,chain,groups,t.upload,t.download
-                FROM traffic_minutes t JOIN connections USING (epoch,id)
-                UNION ALL SELECT * FROM traffic_hourly;
              CREATE TABLE IF NOT EXISTS gaps (
                  epoch TEXT NOT NULL,
                  from_ms INTEGER NOT NULL,
@@ -284,6 +281,34 @@ impl TrafficStore {
                  PRIMARY KEY (epoch, from_ms)
              );",
         )?;
+
+        let tx = db.transaction()?;
+
+        if !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('connections') WHERE name='process')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )? {
+            tx.execute_batch(
+                "DROP VIEW IF EXISTS traffic;
+                 DROP INDEX IF EXISTS hourly_key;
+                 ALTER TABLE connections ADD COLUMN process TEXT;
+                 ALTER TABLE traffic_hourly ADD COLUMN process TEXT;",
+            )?;
+        }
+
+        tx.execute_batch(
+            "CREATE UNIQUE INDEX IF NOT EXISTS hourly_key ON traffic_hourly
+                (minute_ms, ifnull(domain,''), destination, ifnull(rule,''), outbound, chain, groups, ifnull(process,''));
+             CREATE VIEW IF NOT EXISTS traffic AS
+                SELECT minute_ms,domain,destination,rule,outbound,chain,groups,t.upload,t.download,process
+                FROM traffic_minutes t JOIN connections USING (epoch,id)
+                UNION ALL
+                SELECT minute_ms,domain,destination,rule,outbound,chain,groups,upload,download,process
+                FROM traffic_hourly;",
+        )?;
+        tx.commit()?;
+
         Ok(Self {
             db,
             live_epoch: None,
@@ -333,13 +358,14 @@ impl TrafficStore {
                 groups.dedup();
                 let (upload, download) = next.sql()?;
                 transaction.prepare_cached(
-                    "INSERT INTO connections (epoch, id, domain, destination, rule, outbound, chain, groups, upload, download)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                    "INSERT INTO connections (epoch, id, domain, destination, rule, outbound, chain, groups, upload, download, process)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                      ON CONFLICT (epoch, id) DO UPDATE
-                     SET upload = excluded.upload, download = excluded.download",
+                     SET upload = excluded.upload, download = excluded.download,
+                         process = coalesce(connections.process, excluded.process)",
                 )?.execute(params![
                     epoch, id, labels.domain, labels.destination, labels.rule, labels.outbound,
-                    serde_json::to_string(&labels.chain)?, serde_json::to_string(&groups)?, upload, download,
+                    serde_json::to_string(&labels.chain)?, serde_json::to_string(&groups)?, upload, download, labels.process,
                 ])?;
                 next
             } else {
@@ -422,10 +448,10 @@ impl TrafficStore {
     pub fn records(&self, from_ms: i64, until_ms: i64) -> Result<Vec<TrafficRecord>, Error> {
         let mut statement = self.db.prepare(
             "SELECT c.minute_ms, c.domain, c.destination, c.rule, c.outbound, c.chain, c.groups,
-                    sum(c.upload), sum(c.download)
+                    sum(c.upload), sum(c.download), c.process
              FROM traffic c
              WHERE c.minute_ms >= ?1 AND c.minute_ms < ?2
-             GROUP BY c.minute_ms, c.domain, c.destination, c.rule, c.outbound, c.chain, c.groups
+             GROUP BY c.minute_ms, c.domain, c.destination, c.rule, c.outbound, c.chain, c.groups, c.process
              ORDER BY c.minute_ms",
         )?;
         let mut rows = statement.query(params![from_ms, until_ms])?;
@@ -435,6 +461,7 @@ impl TrafficStore {
                 minute_ms: row.get(0)?,
                 labels: ConnectionLabels {
                     domain: row.get(1)?,
+                    process: row.get(9)?,
                     destination: row.get(2)?,
                     rule: row.get(3)?,
                     outbound: row.get(4)?,
@@ -475,6 +502,7 @@ impl TrafficStore {
         let (key, group_join) = match dimension {
             Some(Dimension::Hour) => ("CAST(c.minute_ms / 3600000 * 3600000 AS TEXT)", ""),
             Some(Dimension::Day) => ("CAST(c.minute_ms / 86400000 * 86400000 AS TEXT)", ""),
+            Some(Dimension::Process) => ("c.process", ""),
             Some(Dimension::Domain) => ("c.domain", ""),
             Some(Dimension::Destination) => ("c.destination", ""),
             Some(Dimension::Rule) => ("c.rule", ""),
@@ -498,6 +526,7 @@ impl TrafficStore {
                AND (?2 IS NULL OR c.minute_ms >= ?2) AND (?3 IS NULL OR c.minute_ms < ?3)
                AND (?4 IS NULL OR c.domain = ?4) AND (?5 IS NULL OR c.rule = ?5)
                AND (?6 IS NULL OR c.outbound = ?6) AND (?7 IS NULL OR c.destination = ?7)
+               AND (?8 IS NULL OR c.process = ?8)
              {group_by}"
         );
         let mut statement = self.db.prepare(&sql)?;
@@ -509,7 +538,8 @@ impl TrafficStore {
                 query.domain,
                 query.rule,
                 query.outbound,
-                query.destination
+                query.destination,
+                query.process
             ],
             |row| {
                 Ok(Bucket {
@@ -707,7 +737,7 @@ mod tests {
         store
             .db
             .execute_batch(
-                "INSERT INTO connections VALUES('e','n',NULL,'',NULL,'n','[]','[]',1000000,0);
+                "INSERT INTO connections VALUES('e','n',NULL,'',NULL,'n','[]','[]',1000000,0,NULL);
             WITH RECURSIVE n(k) AS (VALUES(1) UNION ALL SELECT k+1 FROM n WHERE k<1000000)
             INSERT INTO traffic_minutes SELECT 'e','n',k*60000,1,0 FROM n;
             INSERT INTO member_totals VALUES ('','n',1000000,0);",

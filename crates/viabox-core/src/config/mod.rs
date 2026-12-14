@@ -359,6 +359,7 @@ impl Profile {
         }
         let mut route = route_config(self, &nodes, work_dir, &rule_sets_dir, rules)
             .map_err(ConfigError::Routing)?;
+        route["find_process"] = json!(true);
         route["default_domain_resolver"] = json!(default_resolver);
         if settings.tun_enabled && settings.tun.auto_route {
             route["auto_detect_interface"] = json!(true);

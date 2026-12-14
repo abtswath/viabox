@@ -149,6 +149,10 @@ fn observations(frame: &ConnectionEvents, groups: &HashSet<String>) -> Vec<Obser
                     output.push(Observation::Snapshot {
                         id: event.id.clone(),
                         labels: ConnectionLabels {
+                            process: connection
+                                .process_info
+                                .as_ref()
+                                .and_then(|info| present(&info.process_path)),
                             domain: present(&connection.domain),
                             destination: connection.destination.clone(),
                             rule: present(&connection.rule),

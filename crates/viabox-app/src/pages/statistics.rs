@@ -66,10 +66,15 @@ fn total(value: Totals) -> u64 {
     value.upload + value.download
 }
 
+fn process_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
 fn rank_name(state: &ProfileState, dimension: RankBy, key: &str) -> String {
     match dimension {
         RankBy::Domain if key.is_empty() => tr("statistics.unknown").into(),
-        RankBy::Domain => key.to_owned(),
+        RankBy::Process if key.is_empty() => tr("statistics.unknown_process").into(),
+        RankBy::Domain | RankBy::Process => key.to_owned(),
         RankBy::Node if key.is_empty() => "—".into(),
         RankBy::Node => state.tag_name(key),
         RankBy::Rule => matched_rule(key).to_owned(),
@@ -267,7 +272,7 @@ impl Render for StatisticsPage {
         };
         let totals = report.total;
         let tab = self.tab;
-        let dimension = [RankBy::Domain, RankBy::Node, RankBy::Rule][tab];
+        let dimension = [RankBy::Domain, RankBy::Node, RankBy::Rule, RankBy::Process][tab];
         let state = model(cx).read(cx);
         let (sort, direction) = self
             .traffic_sort
@@ -303,6 +308,7 @@ impl Render for StatisticsPage {
                 (IconName::Activity, tr("statistics.by_domain")),
                 (IconName::Waypoints, tr("statistics.by_node")),
                 (IconName::Layers, tr("statistics.by_rule")),
+                (IconName::Monitor, tr("statistics.by_process")),
             ],
             tab,
             theme,
@@ -342,6 +348,7 @@ impl Render for StatisticsPage {
                                 tr("routing.domain"),
                                 tr("statistics.node"),
                                 tr("layout.routing"),
+                                tr("connections.process"),
                             ][tab],
                         ))
                         .child(column(1.1, tr("statistics.primary")))
@@ -380,7 +387,26 @@ impl Render for StatisticsPage {
                             };
                             let selected = (*rank).clone();
                             let snapshot = report.clone();
-                            row(theme, format!("traffic-rank-{tab}-{}", rank.key), 42.)
+                            let process = rank_name(state, RankBy::Process, &rank.process);
+                            let label = if dimension == RankBy::Process {
+                                process_name(&name).to_owned()
+                            } else {
+                                name
+                            };
+
+                            let subtitle = if dimension == RankBy::Process {
+                                process
+                            } else if process_name(&process) == process {
+                                format!("{} · {process}", tr("statistics.main_process"))
+                            } else {
+                                format!(
+                                    "{} · {} · {process}",
+                                    tr("statistics.main_process"),
+                                    process_name(&process)
+                                )
+                            };
+
+                            row(theme, format!("traffic-rank-{tab}-{}", rank.key), 54.)
                                 .cursor_pointer()
                                 .on_click(move |_, window, cx| {
                                     open(snapshot.clone(), dimension, selected.clone(), window, cx);
@@ -391,7 +417,15 @@ impl Render for StatisticsPage {
                                 ))
                                 .child(column(
                                     1.55,
-                                    crate::ui::truncated_text(name.clone()).font_semibold(),
+                                    v_flex()
+                                        .min_w_0()
+                                        .flex_1()
+                                        .child(truncated_text(label).font_semibold())
+                                        .child(
+                                            truncated_text(subtitle)
+                                                .text_xs()
+                                                .text_color(theme.muted_foreground),
+                                        ),
                                 ))
                                 .child(column(
                                     1.1,
@@ -771,7 +805,7 @@ impl Details {
 
     fn subtitle(&self, detail: &Detail, state: &ProfileState) -> String {
         match self.dimension {
-            RankBy::Domain => format!(
+            RankBy::Domain | RankBy::Process => format!(
                 "{} · {}",
                 rank_name(state, RankBy::Node, &detail.node),
                 matched_rule(&detail.rule)
@@ -807,6 +841,18 @@ impl Details {
         } else {
             detail.target.clone()
         };
+        let subtitle = self.subtitle(detail, state);
+        let subtitle = if self.dimension == RankBy::Process {
+            subtitle
+        } else {
+            let process = rank_name(state, RankBy::Process, &detail.process);
+            if process_name(&process) == process {
+                format!("{process} · {subtitle}")
+            } else {
+                format!("{} · {subtitle} · {process}", process_name(&process))
+            }
+        };
+
         row(theme, ("traffic-detail", index), 64.)
             .child(
                 v_flex()
@@ -815,7 +861,7 @@ impl Details {
                     .gap_1()
                     .child(truncated_text(target).font_semibold())
                     .child(
-                        truncated_text(self.subtitle(detail, state))
+                        truncated_text(subtitle)
                             .text_xs()
                             .text_color(theme.muted_foreground),
                     ),
