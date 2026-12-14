@@ -61,7 +61,7 @@ jobs:
             build-essential pkg-config cmake clang libfontconfig1-dev libfreetype-dev \
             libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev \
             libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxi-dev \
-            libxrandr-dev libvulkan-dev jq
+            libxrandr-dev libvulkan-dev jq rpm dpkg-dev desktop-file-utils
 
       - name: Check formatting
         run: cargo fmt --all --check
@@ -96,7 +96,7 @@ jobs:
 
       - name: Package Linux archive
         if: runner.os == 'Linux'
-        run: bash packaging/linux/package.sh
+        run: bash packaging/linux/package.sh --system-packages
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -131,7 +131,7 @@ jobs:
         run: |
           version=${GITHUB_REF_NAME#v}
 
-          for suffix in windows-amd64.zip windows-amd64-setup.exe linux-amd64.tar.gz; do
+          for suffix in windows-amd64.zip windows-amd64-setup.exe linux-amd64.tar.gz linux-amd64.deb linux-amd64.rpm; do
               file="viabox-$version-$suffix"
               test -s "dist/$file"
               (cd dist && sha256sum --check "$file.sha256")

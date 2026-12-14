@@ -9,8 +9,13 @@ fail() {
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 output="$root/dist"
 sing_box_archive=
+system_packages=false
 while (( $# > 0 )); do
     case "$1" in
+        --system-packages)
+            system_packages=true
+            shift
+            ;;
         --output)
             (( $# >= 2 )) || fail '--output requires a directory'
             output=$2
@@ -22,7 +27,7 @@ while (( $# > 0 )); do
             shift 2
             ;;
         -h|--help)
-            printf '%s\n' 'Usage: bash packaging/linux/package.sh [--output DIR] [--sing-box-archive FILE]'
+            printf '%s\n' 'Usage: bash packaging/linux/package.sh [--system-packages] [--output DIR] [--sing-box-archive FILE]'
             exit 0
             ;;
         *) fail "Unknown option: $1" ;;
@@ -33,6 +38,12 @@ done
 for command in cargo curl git jq readelf sha256sum tar; do
     command -v "$command" >/dev/null || fail "Missing build tool: $command"
 done
+
+if [[ $system_packages == true ]]; then
+    for tool in dpkg-deb rpmbuild rpm desktop-file-validate; do
+        command -v "$tool" >/dev/null || fail "Missing packaging tool: $tool"
+    done
+fi
 
 mkdir -p -- "$output"
 output=$(cd -- "$output" && pwd)
@@ -103,6 +114,15 @@ printf '%s\n' \
 
 artifact="$package_name.tar.gz"
 tar --owner=0 --group=0 --numeric-owner -czf "$stage/$artifact" -C "$stage" -- "$package_name"
-(cd -- "$stage" && sha256sum -- "$artifact" >"$artifact.sha256")
-mv -f -- "$stage/$artifact" "$stage/$artifact.sha256" "$output/"
-printf '%s\n' "$output/$artifact"
+artifacts=("$artifact")
+
+if [[ $system_packages == true ]]; then
+    bash "$root/packaging/linux/system-packages.sh" "$bundle" "$stage" "$version" "$architecture"
+    artifacts+=("$package_name.deb" "$package_name.rpm")
+fi
+
+for artifact in "${artifacts[@]}"; do
+    (cd -- "$stage" && sha256sum -- "$artifact" > "$artifact.sha256")
+    mv -f -- "$stage/$artifact" "$stage/$artifact.sha256" "$output/"
+    printf '%s\n' "$output/$artifact"
+done

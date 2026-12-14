@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ViaBox
+Comment=Manage sing-box subscriptions and routing
+Comment[zh_CN]=管理 sing-box 订阅和路由
+Exec=/usr/bin/viabox
+Icon=viabox
+Terminal=false
+Categories=Network;
+StartupNotify=true
