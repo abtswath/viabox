@@ -14,6 +14,8 @@ ViaBox is a [sing-box](https://github.com/SagerNet/sing-box) GUI for Windows and
 
 Visit [GitHub Releases](https://github.com/abtswath/viabox/releases) to download.
 
+On Linux, the DEB and RPM packages request TUN permission on demand. The portable tar.gz requires existing TUN permissions.
+
 ## License
 
 [GPL-3.0-only](LICENSE)

@@ -574,6 +574,7 @@ builtin:
 
 error:
   linux_autostart: "无法更新当前用户的登录自启文件。"
+  linux_tun: "TUN 需要网络管理权限。请安装 DEB 或 RPM 软件包并授权，或使用已有权限的内核。"
   linux_proxy: "无法更新桌面代理，请检查 GNOME 或 KDE 的代理设置和桌面工具。"
   node_test: "节点测试失败"
   permission: "权限不足，请检查访问权限"

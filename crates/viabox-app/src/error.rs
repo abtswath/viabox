@@ -79,6 +79,8 @@ impl Message {
             },
             CoreError::Engine(error) => match error {
                 EngineError::ApiPort { port, .. } => return Self::Port(*port),
+                #[cfg(target_os = "linux")]
+                EngineError::TunPermission(_) => "error.linux_tun",
                 EngineError::Firewall(_) => "error.firewall",
                 EngineError::Rpc(error) => return Self::rpc(error),
                 EngineError::Io(error) => return Self::io(error),

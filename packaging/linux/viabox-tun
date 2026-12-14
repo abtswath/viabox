@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+# Only the packaged helper is authorized. Drop root before opening user configuration.
+[[ $EUID == 0 && ${PKEXEC_UID:-} =~ ^[1-9][0-9]*$ ]] || exit 126
+[[ $# == 2 && $PPID == "$1" && $2 == /* ]] || exit 126
+gid=$(id -g "$PKEXEC_UID")
+
+exec /usr/bin/setpriv --reuid="$PKEXEC_UID" --regid="$gid" --init-groups \
+    --inh-caps=-all,+net_admin --ambient-caps=-all,+net_admin \
+    --bounding-set=-all,+net_admin --no-new-privs --pdeathsig TERM --reset-env \
+    /usr/lib/viabox/sing-box run --disable-color -c "$2"

@@ -24,6 +24,9 @@ const API_TAG: &str = "viabox-api";
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
+    #[cfg(target_os = "linux")]
+    #[error("Linux TUN authorization failed: {0}")]
+    TunPermission(String),
     #[error("cannot listen on API port {port}: {source}")]
     ApiPort { port: u16, source: io::Error },
     #[error("failed to register the TUN firewall rule: {0}")]
@@ -94,7 +97,11 @@ impl EngineOptions {
         crate::firewall::ensure_tun_rule(&prepared.executable, config)
             .await
             .map_err(EngineError::Firewall)?;
-        prepared.start(self).await
+        let tun = config["inbounds"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["type"] == "tun"));
+
+        prepared.start(self, tun).await
     }
 
     pub async fn check_rule_set(&self, input: &Path, binary: bool) -> Result<(), EngineError> {
@@ -300,7 +307,7 @@ impl Prepared {
         Ok(())
     }
 
-    async fn start(self, options: &EngineOptions) -> Result<Engine, EngineError> {
+    async fn start(self, options: &EngineOptions, _tun: bool) -> Result<Engine, EngineError> {
         if options.api_port != 0 {
             TcpListener::bind(self.address).map_err(|source| EngineError::ApiPort {
                 port: self.address.port(),
@@ -309,9 +316,27 @@ impl Prepared {
         }
         let api = ApiClient::new(self.address, &self.secret)?;
         let epoch = uuid::Uuid::new_v4().to_string();
-        let mut command = Command::new(&self.executable);
+        #[cfg(target_os = "linux")]
+        let authorize = _tun && self.executable == Path::new("/usr/lib/viabox/sing-box");
+        #[cfg(not(target_os = "linux"))]
+        let authorize = false;
+
+        let mut command = if authorize {
+            let mut command = Command::new("/usr/bin/pkexec");
+            command.args([
+                "--disable-internal-agent",
+                "--keep-cwd",
+                "/usr/lib/viabox/viabox-tun",
+            ]);
+            command.arg(std::process::id().to_string());
+            command
+        } else {
+            let mut command = Command::new(&self.executable);
+            command.args(["run", "--disable-color", "-c"]);
+            command
+        };
+
         command
-            .args(["run", "--disable-color", "-c"])
             .arg(&self.config_path)
             .current_dir(&self.work_dir)
             .stdin(Stdio::null())
@@ -322,7 +347,14 @@ impl Prepared {
         bind_to_parent(&mut command);
         #[cfg(windows)]
         let job = crate::windows_process::Job::prepare(&mut command)?;
-        let mut child = command.spawn()?;
+        let mut child = command.spawn().map_err(|error| {
+            #[cfg(target_os = "linux")]
+            if authorize {
+                return EngineError::TunPermission(error.to_string());
+            }
+
+            EngineError::Io(error)
+        })?;
         #[cfg(windows)]
         if let Err(error) = job.attach(&child) {
             let _ = child.kill().await;
@@ -373,7 +405,12 @@ impl Prepared {
             exit_tx.send_replace(Some(exit));
             drop(files);
         });
-        let deadline = Instant::now() + START_TIMEOUT;
+        let deadline = Instant::now()
+            + if authorize {
+                Duration::from_secs(120)
+            } else {
+                START_TIMEOUT
+            };
         let startup = async {
             loop {
                 if let Ok(version) = api.version().await {
@@ -398,8 +435,19 @@ impl Prepared {
                 }
             }
             ended = wait_exit(&mut exit) => {
+                #[cfg(target_os = "linux")]
+                let denied = authorize && ended.as_ref().is_some_and(|exit| matches!(exit.code, Some(126 | 127)));
+
                 let message = ended.and_then(|exit| exit.message.or_else(|| Some(format!("exit code {:?}", exit.code))));
-                return Err(EngineError::Process { operation: "start", message: message.unwrap_or_else(|| "process monitor ended".into()) });
+                let message = message.unwrap_or_else(|| "process monitor ended".into());
+
+                #[cfg(target_os = "linux")]
+                if _tun && (denied || message.contains("permission denied") || message.contains("operation not permitted"))
+                {
+                    return Err(EngineError::TunPermission(message));
+                }
+
+                return Err(EngineError::Process { operation: "start", message });
             }
         };
         Ok(Engine {
