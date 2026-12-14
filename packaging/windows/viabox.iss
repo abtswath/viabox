@@ -54,8 +54,8 @@ Source: "{#BundleDirectory}\*"; DestDir: "{app}"; Excludes: "rule-sets\*"; Flags
 Source: "{#BundleDirectory}\rule-sets\*"; DestDir: "{app}\rule-sets"; Flags: onlyifdoesntexist
 
 [Icons]
-Name: "{autoprograms}\ViaBox"; Filename: "{app}\viabox.exe"; WorkingDir: "{app}"
-Name: "{autodesktop}\ViaBox"; Filename: "{app}\viabox.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\ViaBox"; Filename: "{app}\viabox.exe"; WorkingDir: "{app}"; BeforeInstall: RememberShortcut('{autoprograms}\ViaBox.lnk'); AfterInstall: RestoreShortcut('{autoprograms}\ViaBox.lnk')
+Name: "{autodesktop}\ViaBox"; Filename: "{app}\viabox.exe"; WorkingDir: "{app}"; Tasks: desktopicon; BeforeInstall: RememberShortcut('{autodesktop}\ViaBox.lnk'); AfterInstall: RestoreShortcut('{autodesktop}\ViaBox.lnk')
 
 [UninstallDelete]
 Type: files; Name: "{app}\install-language"
@@ -68,8 +68,74 @@ const
   SynchronizeProcess = $00100000;
   QueryLimitedInformation = $1000;
 
+  SLDF_RUNAS_USER = $00002000;
+  CLSID_ShellLink = '{00021401-0000-0000-C000-000000000046}';
+
+type
+  IPersist = interface(IUnknown)
+    '{0000010C-0000-0000-C000-000000000046}'
+    procedure GetClassID(var ClassID: TGUID); safecall;
+  end;
+
+  IPersistFile = interface(IPersist)
+    '{0000010B-0000-0000-C000-000000000046}'
+    procedure IsDirty; safecall;
+    procedure Load(FileName: String; Mode: Longint); safecall;
+    procedure Save(FileName: String; Remember: BOOL); safecall;
+  end;
+
+  IShellLinkDataList = interface(IUnknown)
+    '{45E2B4AE-B1C3-11D0-B92F-00A0C90312E1}'
+    procedure AddDataBlock; safecall;
+    procedure CopyDataBlock; safecall;
+    procedure RemoveDataBlock; safecall;
+    procedure GetFlags(out Flags: DWORD); safecall;
+    procedure SetFlags(Flags: DWORD); safecall;
+  end;
+
 var
   DeleteApplicationData: Boolean;
+  SavedShortcut: String;
+  SavedRunAs: DWORD;
+
+procedure RememberShortcut(Name: String);
+var
+  Obj: IUnknown;
+  Flags: DWORD;
+begin
+  SavedShortcut := '';
+  Name := ExpandConstant(Name);
+  if not FileExists(Name) then
+    Exit;
+
+  Obj := CreateComObject(StringToGuid(CLSID_ShellLink));
+  IPersistFile(Obj).Load(Name, 0);
+  IShellLinkDataList(Obj).GetFlags(Flags);
+  SavedRunAs := Flags and SLDF_RUNAS_USER;
+  SavedShortcut := Name;
+end;
+
+procedure RestoreShortcut(Name: String);
+var
+  Obj: IUnknown;
+  Flags: DWORD;
+begin
+  Name := ExpandConstant(Name);
+  if SavedShortcut <> Name then
+    Exit;
+
+  Obj := CreateComObject(StringToGuid(CLSID_ShellLink));
+  IPersistFile(Obj).Load(Name, 2);
+  IShellLinkDataList(Obj).GetFlags(Flags);
+
+  if (Flags and SLDF_RUNAS_USER) <> SavedRunAs then
+  begin
+    IShellLinkDataList(Obj).SetFlags((Flags and (not SLDF_RUNAS_USER)) or SavedRunAs);
+    IPersistFile(Obj).Save(Name, True);
+  end;
+
+  SavedShortcut := '';
+end;
 
 function FindWindow(ClassName, WindowName: String): HWND;
   external 'FindWindowW@user32.dll stdcall';
