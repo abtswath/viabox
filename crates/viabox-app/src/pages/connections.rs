@@ -364,15 +364,34 @@ fn connection_row(connection: &Connection, tick: u64, theme: &Theme) -> impl Int
     } else {
         theme.primary
     };
+
+    let (icon, label) = if connection.rejected {
+        (IconName::Trash, tr("connections.remove"))
+    } else {
+        (IconName::CircleX, tr("connections.disconnect"))
+    };
+    let close = icon_button("close-connection", icon, label, theme.muted_foreground).on_click(
+        move |_, _, cx| {
+            let target = crate::state::connections(cx)
+                .read(cx)
+                .connections_by_id
+                .iter()
+                .find_map(|(uuid, key)| (*key == id).then(|| uuid.clone()));
+
+            if let Some(target) = target {
+                crate::backend::close(cx, Some(target));
+            }
+        },
+    );
+
     row(theme, ("connection", id), 47.)
+        .cursor_pointer()
+        .on_click(move |_, window, cx| details(id, window, cx))
         .child(column(
             1.85,
             h_flex()
-                .id("host-details")
                 .min_w_0()
                 .gap_2()
-                .cursor_pointer()
-                .on_click(move |_, window, cx| details(id, window, cx))
                 .child(icon_tile(
                     IconName::Globe,
                     if connection.rejected {
@@ -416,33 +435,15 @@ fn connection_row(connection: &Connection, tick: u64, theme: &Theme) -> impl Int
             92.,
             duration_label(duration, connection.rejected, theme),
         ))
-        .child(cell(
-            28.,
-            icon_button(
-                "close-connection",
-                if connection.rejected {
-                    IconName::Trash
-                } else {
-                    IconName::CircleX
-                },
-                if connection.rejected {
-                    tr("connections.remove")
-                } else {
-                    tr("connections.disconnect")
-                },
-                theme.muted_foreground,
-            )
-            .on_click(move |_, _window, cx| {
-                let target = crate::state::connections(cx)
-                    .read(cx)
-                    .connections_by_id
-                    .iter()
-                    .find_map(|(uuid, key)| (*key == id).then(|| uuid.clone()));
-                if let Some(target) = target {
-                    crate::backend::close(cx, Some(target));
-                }
-            }),
-        ))
+        .child(
+            cell(28., close)
+                .id("connection-actions")
+                .h_full()
+                .flex()
+                .items_center()
+                .cursor_default()
+                .on_click(|_, _, cx| cx.stop_propagation()),
+        )
 }
 
 fn duration_label(seconds: u64, rejected: bool, theme: &Theme) -> Div {
