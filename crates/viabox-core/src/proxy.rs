@@ -14,10 +14,29 @@ pub enum SystemProxyState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Settings {
-    flags: u32,
-    server: String,
-    pac_url: String,
+#[serde(untagged)]
+enum Settings {
+    WinInet {
+        flags: u32,
+        server: String,
+        pac_url: String,
+    },
+    #[cfg(target_os = "linux")]
+    Desktop(linux::Snapshot),
+}
+
+impl Settings {
+    fn managed(&self, address: SocketAddr) -> Self {
+        match self {
+            Self::WinInet { pac_url, .. } => Self::WinInet {
+                flags: 3, // PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY
+                server: address.to_string(),
+                pac_url: pac_url.clone(),
+            },
+            #[cfg(target_os = "linux")]
+            Self::Desktop(settings) => Self::Desktop(settings.managed(address)),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -50,7 +69,7 @@ impl ProxyController {
     }
 
     pub(crate) fn state(&self, epoch: Option<&str>) -> io::Result<SystemProxyState> {
-        if !cfg!(windows) {
+        if !cfg!(any(windows, target_os = "linux")) {
             return Ok(SystemProxyState::Unavailable);
         }
         let Some(lease) = self.read_lease()? else {
@@ -91,7 +110,7 @@ impl ProxyController {
         let saved = self.bypass()?;
         if saved != bypass {
             return Err(io::Error::other(
-                "Windows did not retain the requested proxy bypass list",
+                "The system did not retain the requested proxy bypass list",
             ));
         }
         Ok(saved)
@@ -113,18 +132,14 @@ impl ProxyController {
             let current = self.access.read()?;
             if lease.epoch == epoch
                 && current == lease.installed
-                && lease.installed.server == address.to_string()
+                && lease.installed == lease.previous.managed(address)
             {
                 return Ok(());
             }
             self.restore(None)?;
         }
         let previous = self.access.read()?;
-        let installed = Settings {
-            flags: 3, // PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY
-            server: address.to_string(),
-            pac_url: previous.pac_url.clone(),
-        };
+        let installed = previous.managed(address);
         let lease = Lease {
             epoch: epoch.into(),
             previous,
@@ -143,7 +158,7 @@ impl ProxyController {
         if self.access.read()? != lease.installed {
             self.restore(Some(epoch))?;
             return Err(io::Error::other(
-                "Windows did not retain the requested proxy settings",
+                "The system did not retain the requested proxy settings",
             ));
         }
         Ok(())
@@ -161,7 +176,7 @@ impl ProxyController {
             self.access.write(&lease.previous)?;
             if self.access.read()? != lease.previous {
                 return Err(io::Error::other(
-                    "Windows did not restore the previous proxy settings",
+                    "The system did not restore the previous proxy settings",
                 ));
             }
             SystemProxyState::Inactive
@@ -187,7 +202,10 @@ impl ProxyController {
 
 struct PlatformProxy;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod linux;
+
+#[cfg(not(any(windows, target_os = "linux")))]
 impl ProxyAccess for PlatformProxy {
     fn read(&self) -> io::Result<Settings> {
         Err(io::Error::new(
@@ -320,7 +338,7 @@ mod windows {
             });
             let queried = query_options(&mut options);
             let result = unsafe {
-                Settings {
+                Settings::WinInet {
                     flags: options[0].Value.dwValue,
                     server: take_string(options[1].Value.pszValue),
                     pac_url: take_string(options[2].Value.pszValue),
@@ -330,14 +348,17 @@ mod windows {
         }
 
         fn write(&self, settings: &Settings) -> io::Result<()> {
-            let mut server = wide(&settings.server);
-            let mut pac = wide(&settings.pac_url);
+            let Settings::WinInet {
+                flags,
+                server,
+                pac_url,
+            } = settings;
+            let mut server = wide(server);
+            let mut pac = wide(pac_url);
             let mut options = [
                 INTERNET_PER_CONN_OPTIONW {
                     dwOption: INTERNET_PER_CONN_FLAGS,
-                    Value: INTERNET_PER_CONN_OPTIONW_0 {
-                        dwValue: settings.flags,
-                    },
+                    Value: INTERNET_PER_CONN_OPTIONW_0 { dwValue: *flags },
                 },
                 INTERNET_PER_CONN_OPTIONW {
                     dwOption: INTERNET_PER_CONN_PROXY_SERVER,
@@ -408,7 +429,7 @@ mod tests {
     #[test]
     fn restores_only_its_own_proxy() {
         let directory = tempfile::tempdir().unwrap();
-        let previous = Settings {
+        let previous = Settings::WinInet {
             flags: 5,
             server: "existing:80".into(),
             pac_url: "http://example.test/proxy.pac".into(),
@@ -446,18 +467,19 @@ mod tests {
         assert_eq!(proxy.bypass().unwrap(), "updated.example;<local>");
 
         proxy.enable("two", address).unwrap();
-        state.lock().unwrap().server = "someone-else:80".into();
+        let external = previous.managed("127.0.0.1:8888".parse().unwrap());
+        *state.lock().unwrap() = external.clone();
         assert_eq!(
             proxy.restore(None).unwrap(),
             SystemProxyState::ChangedExternally
         );
-        assert_eq!(state.lock().unwrap().server, "someone-else:80");
+        assert_eq!(*state.lock().unwrap(), external);
     }
 
     #[test]
     fn session_end_restores_proxy_and_prevents_queued_reactivation() {
         let directory = tempfile::tempdir().unwrap();
-        let previous = Settings {
+        let previous = Settings::WinInet {
             flags: 5,
             server: "old.example:8080".into(),
             pac_url: "http://old.example/proxy.pac".into(),

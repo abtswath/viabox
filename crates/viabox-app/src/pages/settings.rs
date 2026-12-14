@@ -1025,7 +1025,7 @@ impl SystemProxyBypassInput {
     }
 
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !cfg!(windows) || self.saving || self.has_edits(cx) {
+        if !cfg!(any(windows, target_os = "linux")) || self.saving || self.has_edits(cx) {
             return;
         }
         let read = crate::backend::bypass(cx, None);
@@ -1078,8 +1078,11 @@ fn system_proxy_bypass_setting() -> SettingItem {
         SettingField::render(move |_, window, cx| {
             let field = window.use_keyed_state("settings.bypass", cx, |window, cx| {
                 let input = cx.new(|cx| {
-                    TextareaState::new(window, cx)
-                        .placeholder("localhost;127.0.0.1;*.local;<local>")
+                    TextareaState::new(window, cx).placeholder(if cfg!(target_os = "linux") {
+                        "localhost;127.0.0.1;::1"
+                    } else {
+                        "localhost;127.0.0.1;*.local;<local>"
+                    })
                 });
                 let edit = cx.subscribe_in(
                     &input,
@@ -1119,7 +1122,9 @@ fn system_proxy_bypass_setting() -> SettingItem {
         }),
     )
     .layout(Axis::Vertical)
-    .description(if cfg!(windows) {
+    .description(if cfg!(target_os = "linux") {
+        tr("settings.linux_bypass_help")
+    } else if cfg!(windows) {
         tr("settings.bypass_help")
     } else {
         tr("settings.windows_only")

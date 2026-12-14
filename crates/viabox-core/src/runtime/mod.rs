@@ -370,9 +370,9 @@ impl Core {
     }
 
     pub async fn set_system_proxy(&self, enabled: bool) -> Result<SystemProxyState, CoreError> {
-        if !cfg!(windows) {
+        if !cfg!(any(windows, target_os = "linux")) {
             return Err(
-                io::Error::new(io::ErrorKind::Unsupported, "system proxy is Windows only").into(),
+                io::Error::new(io::ErrorKind::Unsupported, "unsupported system proxy").into(),
             );
         }
         if !enabled {
@@ -384,7 +384,7 @@ impl Core {
         })?;
         if endpoint.auth.is_some() {
             return Err(CoreError::Profile(
-                "Windows system proxy needs an unauthenticated mixed inbound".into(),
+                "system proxy needs an unauthenticated mixed inbound".into(),
             ));
         }
         timeout(

@@ -375,6 +375,7 @@ settings:
   bypass_read: "Could not read system proxy exclusions"
   bypass_save: "Could not save system proxy exclusions"
   bypass: "System proxy exclusions"
+  linux_bypass_help: "Separate entries with semicolons. Changes are saved to GNOME or KDE on blur."
   bypass_help: "Separate entries with semicolons. Changes are saved to Windows when you leave this field."
   windows_only: "Available on Windows only."
   language: "Language"
@@ -573,6 +574,7 @@ builtin:
 
 error:
   linux_autostart: "Could not update the user autostart file."
+  linux_proxy: "Could not access desktop proxy settings. Check your GNOME or KDE session and desktop tools."
   node_test: "Node test failed"
   permission: "Permission denied. Check your access rights."
   not_found: "File not found. Check the path."

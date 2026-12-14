@@ -293,7 +293,7 @@ impl Command {
                     core.set_system_proxy(on)
                         .await
                         .map(|_| ())
-                        .map_err(|e| AppError::from(e).context("error.proxy")),
+                        .map_err(|e| AppError::proxy(e).context("error.proxy")),
                 );
             }
             Self::Bypass(value, tx) => {
@@ -303,7 +303,7 @@ impl Command {
                     core.system_proxy_bypass()
                 };
 
-                let _ = tx.try_send(result.map_err(error));
+                let _ = tx.try_send(result.map_err(AppError::proxy));
             }
             Self::Close(id, tx) => {
                 let result = async {

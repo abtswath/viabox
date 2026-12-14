@@ -375,6 +375,7 @@ settings:
   bypass_read: "读取系统代理绕过失败"
   bypass_save: "保存系统代理绕过失败"
   bypass: "系统代理绕过"
+  linux_bypass_help: "使用英文分号分隔，离开输入框时保存到 GNOME 或 KDE。"
   bypass_help: "使用英文分号分隔，离开输入框时保存到 Windows。"
   windows_only: "仅在 Windows 上支持。"
   language: "语言"
@@ -573,6 +574,7 @@ builtin:
 
 error:
   linux_autostart: "无法更新当前用户的登录自启文件。"
+  linux_proxy: "无法更新桌面代理，请检查 GNOME 或 KDE 的代理设置和桌面工具。"
   node_test: "节点测试失败"
   permission: "权限不足，请检查访问权限"
   not_found: "找不到所需文件，请检查路径"

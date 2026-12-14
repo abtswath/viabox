@@ -159,6 +159,17 @@ impl AppError {
         Self::new(Message::Key(key), detail)
     }
 
+    pub fn proxy(error: CoreError) -> Self {
+        #[cfg(target_os = "linux")]
+        if let CoreError::Io(source) = &error
+            && source.kind() == io::ErrorKind::Unsupported
+        {
+            return Self::cause("error.linux_proxy", error);
+        }
+
+        Self::from(error)
+    }
+
     pub fn context(mut self, action: &'static str) -> Self {
         self.message = Message::Context(action, Box::new(self.message));
         self

@@ -11,7 +11,7 @@ pub(super) async fn run(
     days: u32,
 ) {
     if let Err(error) = core.recover_system_proxy() {
-        let _ = events.try_send(Event::Error(AppError::from(error).context("error.proxy")));
+        let _ = events.try_send(Event::Error(AppError::proxy(error).context("error.proxy")));
     }
 
     let mut startup_pending = true;
