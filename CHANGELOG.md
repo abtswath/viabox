@@ -1,0 +1,20 @@
+# Changelog
+
+## v0.1.0
+
+- Dashboard with real-time traffic, recent connections and engine status.
+- Proxy node and strategy group management.
+- Remote subscriptions, local configuration files and manual node configuration.
+- Support for sing-box JSON, Clash YAML and share link imports.
+- Node latency and download speed testing.
+- Routing rules and rule-set management.
+- Automatic subscription and rule-set updates.
+- TUN mode and system proxy support.
+- Automatic routing, direct and global proxy modes.
+- Configurable DNS, hosts and sing-box JSON extensions.
+- Historical traffic statistics by domain, node and rule.
+- Real-time connection monitoring and management.
+- Log viewing, filtering and searching.
+- System tray and launch at startup.
+- Light and dark themes.
+- English and Simplified Chinese localization.

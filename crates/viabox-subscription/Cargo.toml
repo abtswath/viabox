@@ -1,0 +1,13 @@
+[package]
+name = "viabox-subscription"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+base64 = "0.22"
+percent-encoding = "2"
+serde_json.workspace = true
+serde_yaml = "0.9"
+thiserror.workspace = true
+url.workspace = true

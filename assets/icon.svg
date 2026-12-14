@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="13 13 102 102" role="img" aria-labelledby="title">
+  <title id="title">ViaBox</title>
+  <path fill="#7655fa" d="M21 41 44 27Q47 25 50 27L60 34 44 43 64 81 84 43 68 34 78 27Q81 25 84 27L107 41 76 98Q74 102 69 102H59Q54 102 52 98Z"/>
+  <path fill="#5330f3" d="M21 41 44 43 64 81 76 98Q74 102 69 102H59Q54 102 52 98Z"/>
+  <path fill="#9a84ff" d="M21 41 44 27Q47 25 50 27L60 34 44 43Z"/>
+  <path fill="#b1a2ff" d="M68 34 78 27Q81 25 84 27L107 41 84 43Z"/>
+</svg>

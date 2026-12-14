@@ -1,0 +1,24 @@
+[package]
+name = "viabox-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+percent-encoding = "2"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "system-proxy"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tempfile = "3"
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
+url.workspace = true
+uuid = { version = "1", features = ["v4"] }
+viabox-sing-box = { path = "../viabox-sing-box" }
+viabox-stats = { path = "../viabox-stats" }
+viabox-subscription = { path = "../viabox-subscription" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinInet"] }

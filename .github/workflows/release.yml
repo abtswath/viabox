@@ -1,0 +1,160 @@
+name: Draft release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*.[0-9]*.[0-9]*'
+      - '[0-9]*.[0-9]*.[0-9]*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RUSTUP_TOOLCHAIN: stable
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }} x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            runner: windows-2025
+          - platform: linux
+            runner: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the tag against the workspace version
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --no-self-update
+          if ($LASTEXITCODE -ne 0) {
+              throw 'Rust installation failed.'
+          }
+
+          $metadata = cargo metadata --no-deps --locked --format-version 1 | ConvertFrom-Json
+          $app = $metadata.packages | Where-Object { $_.name -eq 'viabox-app' }
+          $version = $env:GITHUB_REF_NAME -creplace '^v', ''
+
+          if (-not $app -or $version -cne $app.version) {
+              throw "Tag $env:GITHUB_REF_NAME must match Cargo.toml version $($app.version)."
+          }
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config cmake clang libfontconfig1-dev libfreetype-dev \
+            libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxi-dev \
+            libxrandr-dev libvulkan-dev jq
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Check all features
+        run: cargo check --workspace --all-features --locked
+
+      - name: Run workspace tests
+        run: cargo test --workspace --locked
+
+      - name: Package Windows ZIP and installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe'
+          $installer = Join-Path $env:RUNNER_TEMP 'inno-setup.exe'
+          $compiler = Join-Path $env:RUNNER_TEMP 'inno'
+          Invoke-WebRequest -Uri $url -OutFile $installer
+
+          $expected = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
+          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $expected) {
+              throw 'Inno Setup checksum mismatch.'
+          }
+
+          $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=`"$compiler`"")
+          $process = Start-Process -FilePath $installer -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) {
+              throw "Inno Setup installation failed with exit code $($process.ExitCode)."
+          }
+
+          ./packaging/windows/package.ps1 -Installer -IsccPath (Join-Path $compiler 'ISCC.exe')
+
+      - name: Package Linux archive
+        if: runner.os == 'Linux'
+        run: bash packaging/linux/package.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: viabox-${{ matrix.platform }}-amd64
+          path: dist/viabox-*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release:
+    name: Create draft release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: viabox-*-amd64
+          merge-multiple: true
+          path: dist
+
+      - name: Verify packages and generate changelog
+        shell: bash
+        run: |
+          version=${GITHUB_REF_NAME#v}
+
+          for suffix in windows-amd64.zip windows-amd64-setup.exe linux-amd64.tar.gz; do
+              file="viabox-$version-$suffix"
+              test -s "dist/$file"
+              (cd dist && sha256sum --check "$file.sha256")
+          done
+
+          bash .github/scripts/changelog.sh "$GITHUB_REF_NAME" dist
+
+      - name: Attach packages to a draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$GITHUB_REF_NAME
+          assets=(dist/viabox-* dist/CHANGELOG.md)
+
+          if draft=$(gh release view "$tag" --json isDraft --jq '.isDraft'); then
+              if [[ $draft != true ]]; then
+                  echo "Refusing to modify a published release: $tag" >&2
+                  exit 1
+              fi
+
+              gh release upload "$tag" "${assets[@]}" --clobber
+          else
+              gh release create "$tag" "${assets[@]}" --draft --verify-tag \
+                --title "ViaBox $tag" --notes-file dist/RELEASE_NOTES.md
+          fi

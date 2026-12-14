@@ -1,0 +1,30 @@
+[package]
+name = "viabox-sing-box"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+prost = "0.14"
+serde_json.workspace = true
+tempfile = "3"
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "net", "process", "time"] }
+tonic = { version = "0.14", default-features = false, features = ["codegen", "transport"] }
+tonic-prost = "0.14"
+uuid = { version = "1", features = ["v4"] }
+
+[build-dependencies]
+protoc-bin-vendored = "3"
+tonic-prost-build = "0.14"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+dunce = "1"
+windows = { version = "0.62.2", features = ["Win32_NetworkManagement_WindowsFirewall", "Win32_System_Com"] }
+windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
