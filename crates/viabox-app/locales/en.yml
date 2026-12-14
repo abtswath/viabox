@@ -398,7 +398,6 @@ statistics:
   week: "7 days"
   month: "30 days"
   by_process: "By process"
-  main_process: "Top process"
   unknown_process: "Unknown process"
   by_domain: "By domain"
   by_node: "By node"

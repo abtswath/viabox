@@ -34,7 +34,6 @@ impl RankBy {
 pub struct Rank {
     pub key: String,
     pub primary: String,
-    pub process: String,
     pub total: Counters,
     pub targets: i64,
 }
@@ -227,17 +226,13 @@ fn rankings(db: &Connection, dimension: RankBy) -> Result<Vec<Rank>, Error> {
             SELECT {column} AS key, via,
                    row_number() OVER (PARTITION BY {column} ORDER BY sum(up + down) DESC, via) AS position
             FROM flows GROUP BY {column}, via
-         ), processes AS (
-            SELECT {column} AS key, process,
-                   row_number() OVER (PARTITION BY {column} ORDER BY sum(up + down) DESC, process) AS top_process
-            FROM flows GROUP BY {column}, process
          ), totals AS (
             SELECT {column} AS key, sum(up) AS upload, sum(down) AS download, count(DISTINCT {target}) AS targets
             FROM flows GROUP BY {column}
          )
-         SELECT key, via, upload, download, targets, process
-         FROM totals JOIN paths USING (key) JOIN processes USING (key)
-         WHERE position = 1 AND top_process = 1 ORDER BY key"
+         SELECT key, via, upload, download, targets
+         FROM totals JOIN paths USING (key)
+         WHERE position = 1 ORDER BY key"
     );
     let mut statement = db.prepare(&sql)?;
     let rows = statement.query_map([], |row| {
@@ -246,7 +241,6 @@ fn rankings(db: &Connection, dimension: RankBy) -> Result<Vec<Rank>, Error> {
             primary: row.get(1)?,
             total: Counters::read(row, 2, 3)?,
             targets: row.get(4)?,
-            process: row.get(5)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -406,10 +400,12 @@ mod tests {
             let ranks = report.ranks(dimension);
             assert_eq!(ranks.len(), 1);
             assert_eq!(ranks[0].total, report.total);
-            assert_eq!(ranks[0].process, "/b/browser");
+            assert_eq!(ranks[0].targets, 1);
 
             let details = report.details(dimension, &ranks[0].key, "", 0).unwrap();
             assert_eq!(details.rows.len(), 3);
+            assert_eq!(details.rows[0].process, "/b/browser");
+            assert_eq!(details.rows[0].total.download, 5);
 
             let filtered = report.details(dimension, &ranks[0].key, "/b/", 0).unwrap();
             assert_eq!(filtered.rows.len(), 1);

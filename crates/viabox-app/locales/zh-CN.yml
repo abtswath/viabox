@@ -398,7 +398,6 @@ statistics:
   week: "7天"
   month: "30天"
   by_process: "按进程"
-  main_process: "主要进程"
   unknown_process: "未知进程"
   by_domain: "按域名"
   by_node: "按节点"

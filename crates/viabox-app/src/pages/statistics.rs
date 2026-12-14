@@ -387,26 +387,25 @@ impl Render for StatisticsPage {
                             };
                             let selected = (*rank).clone();
                             let snapshot = report.clone();
-                            let process = rank_name(state, RankBy::Process, &rank.process);
-                            let label = if dimension == RankBy::Process {
-                                process_name(&name).to_owned()
+
+                            let (height, label) = if dimension == RankBy::Process {
+                                let filename = process_name(&name).to_owned();
+                                let label = v_flex()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .child(truncated_text(filename).font_semibold())
+                                    .child(
+                                        truncated_text(name)
+                                            .text_xs()
+                                            .text_color(theme.muted_foreground),
+                                    );
+
+                                (54., label.into_any_element())
                             } else {
-                                name
+                                (42., truncated_text(name).font_semibold().into_any_element())
                             };
 
-                            let subtitle = if dimension == RankBy::Process {
-                                process
-                            } else if process_name(&process) == process {
-                                format!("{} · {process}", tr("statistics.main_process"))
-                            } else {
-                                format!(
-                                    "{} · {} · {process}",
-                                    tr("statistics.main_process"),
-                                    process_name(&process)
-                                )
-                            };
-
-                            row(theme, format!("traffic-rank-{tab}-{}", rank.key), 54.)
+                            row(theme, format!("traffic-rank-{tab}-{}", rank.key), height)
                                 .cursor_pointer()
                                 .on_click(move |_, window, cx| {
                                     open(snapshot.clone(), dimension, selected.clone(), window, cx);
@@ -415,18 +414,7 @@ impl Render for StatisticsPage {
                                     40.,
                                     pill((index + 1).to_string(), None, theme.primary),
                                 ))
-                                .child(column(
-                                    1.55,
-                                    v_flex()
-                                        .min_w_0()
-                                        .flex_1()
-                                        .child(truncated_text(label).font_semibold())
-                                        .child(
-                                            truncated_text(subtitle)
-                                                .text_xs()
-                                                .text_color(theme.muted_foreground),
-                                        ),
-                                ))
+                                .child(column(1.55, label))
                                 .child(column(
                                     1.1,
                                     pill(outbound, Some(IconName::Globe), theme.primary),
