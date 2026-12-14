@@ -14,7 +14,8 @@ SetupIconFile={#AppIcon}
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=yes
-RestartApplications=no
+RestartApplications=yes
+CloseApplicationsFilter=viabox.exe
 
 LanguageDetectionMethod=uilanguage
 ShowLanguageDialog=yes
@@ -25,10 +26,12 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "zh_CN"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
 [CustomMessages]
-en.CloseRunning=ViaBox is running. Setup will exit ViaBox and temporarily interrupt proxy connections. Continue?
-zh_CN.CloseRunning=ViaBox 正在运行，继续安装将退出 ViaBox 并暂时中断代理连接。是否继续？
+en.CloseRunning=ViaBox is running. Setup will temporarily interrupt proxy connections and restart ViaBox after the upgrade. Continue?
+zh_CN.CloseRunning=ViaBox 正在运行，继续安装将暂时中断代理连接，升级完成后会重新启动 ViaBox。是否继续？
 en.CloseRequired=ViaBox is still running. Exit ViaBox from the system tray before continuing.
 zh_CN.CloseRequired=ViaBox 仍在运行，请从系统托盘退出 ViaBox 后继续安装。
+en.RestartFailed=ViaBox was updated but could not be restarted. Please start it from the Start menu.
+zh_CN.RestartFailed=ViaBox 已更新，未能重新启动，请从开始菜单手动启动。
 en.UninstallOptions=ViaBox Uninstall Options
 zh_CN.UninstallOptions=ViaBox 卸载选项
 en.DeleteData=Delete application data (%LOCALAPPDATA%\Viabox)
@@ -63,7 +66,7 @@ Type: files; Name: "{app}\install-language"
 [Code]
 const
   WM_COMMAND = $0111;
-  { Matches QUIT_COMMAND in viabox-app/src/tray.rs. }
+  { Matches QUIT_COMMAND in viabox-app/src/platform/windows/tray.rs. }
   TrayQuitCommand = 2;
   SynchronizeProcess = $00100000;
   QueryLimitedInformation = $1000;
@@ -94,8 +97,8 @@ type
   end;
 
 var
-  DeleteApplicationData: Boolean;
-  SavedShortcut: String;
+  DeleteApplicationData, RestartElevated: Boolean;
+  RestartTarget, SavedShortcut: String;
   SavedRunAs: DWORD;
 
 procedure RememberShortcut(Name: String);
@@ -137,8 +140,13 @@ begin
   SavedShortcut := '';
 end;
 
-function FindWindow(ClassName, WindowName: String): HWND;
-  external 'FindWindowW@user32.dll stdcall';
+function FindWindowEx(Parent, AfterWindow: HWND; ClassName, WindowName: String): HWND;
+  external 'FindWindowExW@user32.dll stdcall';
+function OpenProcessToken(Process: THandle; Access: DWORD; var Token: THandle): Boolean;
+  external 'OpenProcessToken@advapi32.dll stdcall';
+function GetTokenInformation(Token: THandle; InfoClass: DWORD; var Value: DWORD;
+  Size: DWORD; var Written: DWORD): Boolean;
+  external 'GetTokenInformation@advapi32.dll stdcall';
 function GetWindowThreadProcessId(Window: HWND; var ProcessId: Cardinal): Cardinal;
   external 'GetWindowThreadProcessId@user32.dll stdcall';
 function OpenProcess(Access: Cardinal; Inherit: Boolean; ProcessId: Cardinal): THandle;
@@ -151,57 +159,176 @@ function WaitForSingleObject(Handle: THandle; Timeout: Cardinal): Cardinal;
 function CloseHandle(Handle: THandle): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+function ProcessPath(Process: THandle): String;
+var
+  Size: Cardinal;
+begin
+  Size := 32768;
+  SetLength(Result, Size);
+  if QueryFullProcessImageName(Process, 0, Result, Size) then
+    SetLength(Result, Size)
+  else
+    Result := '';
+end;
+
+function RunningCopy(Name: String; var ProcessId: Cardinal): THandle;
+var
+  Locator, Service, Rows: Variant;
+  Index: Integer;
+  Process: THandle;
+  Target: String;
+begin
+  Result := 0;
+  Target := ExpandConstant('{app}\') + Name;
+  if not FileExists(Target) then
+    Exit;
+
+  Locator := CreateOleObject('WbemScripting.SWbemLocator');
+  Service := Locator.ConnectServer('.', 'root\cimv2');
+  Rows := Service.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name="' + Name + '"');
+
+  for Index := 0 to Rows.Count - 1 do
+  begin
+    ProcessId := Rows.ItemIndex(Index).ProcessId;
+    Process := OpenProcess(SynchronizeProcess or QueryLimitedInformation, False, ProcessId);
+    if Process <> 0 then
+    begin
+      if CompareText(ProcessPath(Process), Target) = 0 then
+      begin
+        Result := Process;
+        Exit;
+      end;
+      CloseHandle(Process);
+    end;
+  end;
+end;
+
+function TrayForProcess(ProcessId: Cardinal): HWND;
+var
+  Owner: Cardinal;
+begin
+  Result := 0;
+  repeat
+    Result := FindWindowEx(0, Result, 'STATIC', 'ViaBox Tray');
+    if Result = 0 then
+      Exit;
+
+    if GetWindowThreadProcessId(Result, Owner) <> 0 then
+      if Owner = ProcessId then
+        Exit;
+  until False;
+end;
+
+function RequestExit(Process: THandle; ProcessId: Cardinal): Boolean;
 var
   Tray: HWND;
-  ProcessId, Size: Cardinal;
-  Process: THandle;
-  Image: String;
+  Token: THandle;
+  Elevated, Written: DWORD;
 begin
-  Result := '';
-  Tray := FindWindow('STATIC', 'ViaBox Tray');
+  Result := False;
+  if WizardSilent then
+    Exit;
+
+  Tray := TrayForProcess(ProcessId);
   if Tray = 0 then
     Exit;
 
-  Result := CustomMessage('CloseRequired');
-  if GetWindowThreadProcessId(Tray, ProcessId) = 0 then
-    Exit;
-  Process := OpenProcess(SynchronizeProcess or QueryLimitedInformation, False, ProcessId);
-  if Process = 0 then
+  if not OpenProcessToken(Process, $0008, Token) then
     Exit;
   try
-    Size := 32768;
-    SetLength(Image, Size);
-    if not QueryFullProcessImageName(Process, 0, Image, Size) then
+    if not GetTokenInformation(Token, 20, Elevated, 4, Written) then
       Exit;
-    SetLength(Image, Size);
-    if CompareText(ExtractFileName(Image), 'viabox.exe') <> 0 then
-      Exit;
-
-    if WizardSilent then
-      Exit;
-    if MsgBox(CustomMessage('CloseRunning'), mbConfirmation,
-      MB_YESNO or MB_DEFBUTTON2) <> IDYES then
-      Exit;
-
-    { Use the tray's Exit action so the backend restores the system proxy. }
-    if WaitForSingleObject(Process, 0) <> 0 then
-    begin
-      if not PostMessage(Tray, WM_COMMAND, TrayQuitCommand, 0) then
-        Exit;
-      if WaitForSingleObject(Process, 15000) <> 0 then
-        Exit;
-    end;
-    Result := '';
   finally
-    CloseHandle(Process);
+    CloseHandle(Token);
   end;
+
+  if MsgBox(CustomMessage('CloseRunning'), mbConfirmation,
+    MB_YESNO or MB_DEFBUTTON2) <> IDYES then
+    Exit;
+
+  if WaitForSingleObject(Process, 0) = 0 then
+  begin
+    Result := True;
+    Exit;
+  end;
+
+  if TrayForProcess(ProcessId) <> Tray then
+    Exit;
+  if not PostMessage(Tray, WM_COMMAND, TrayQuitCommand, 0) then
+  begin
+    { Windows can block messages from a per-user setup to an elevated app. }
+    if MsgBox(CustomMessage('CloseRequired'), mbInformation, MB_OKCANCEL) <> IDOK then
+      Exit;
+  end;
+
+  if WaitForSingleObject(Process, 30000) <> 0 then
+    Exit;
+
+  { Restart Manager cannot relaunch a process closed before its scan, or an elevated app. }
+  RestartTarget := ExpandConstant('{app}\viabox.exe');
+  RestartElevated := Elevated <> 0;
+  Result := True;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Process, Engine: THandle;
+  ProcessId, EngineId: Cardinal;
+begin
+  Result := CustomMessage('CloseRequired');
+  Process := RunningCopy('viabox.exe', ProcessId);
+  Engine := RunningCopy('sing-box.exe', EngineId);
+  try
+    if Process <> 0 then
+      if not RequestExit(Process, ProcessId) then
+        Exit;
+
+    if Engine <> 0 then
+      if WaitForSingleObject(Engine, 5000) <> 0 then
+        Exit;
+  finally
+    if Process <> 0 then
+      CloseHandle(Process);
+    if Engine <> 0 then
+      CloseHandle(Engine);
+  end;
+
+  Result := '';
+end;
+
+procedure RestartRunningCopy;
+var
+  ProcessId: Cardinal;
+  Process: THandle;
+  Verb: String;
+  ErrorCode: Integer;
+begin
+  if (RestartTarget = '') or (RestartTarget <> ExpandConstant('{app}\viabox.exe')) then
+    Exit;
+
+  Process := RunningCopy('viabox.exe', ProcessId);
+  if Process <> 0 then
+  begin
+    CloseHandle(Process);
+    Exit;
+  end;
+
+  Verb := 'open';
+  if RestartElevated then
+    Verb := 'runas';
+
+  if not ShellExecAsOriginalUser(Verb, RestartTarget, '', ExpandConstant('{app}'),
+    SW_SHOWNORMAL, ewNoWait, ErrorCode) then
+    MsgBox(CustomMessage('RestartFailed'), mbInformation, MB_OK);
 end;
 
 procedure CurStepChanged(Step: TSetupStep);
 var
   Language: String;
 begin
+  if Step = ssDone then
+    RestartRunningCopy;
+
   if Step = ssPostInstall then
   begin
     Language := ExpandConstant('{language}');
