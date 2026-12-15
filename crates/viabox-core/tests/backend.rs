@@ -70,9 +70,11 @@ fn api_port_is_persisted_and_distinct_from_the_proxy_port() {
 }
 
 #[test]
-fn tun_stack_respects_saved_choices_and_platform_defaults() {
-    let default_stack = if cfg!(windows) { "gvisor" } else { "system" };
-    assert_eq!(TunSettings::default().stack, default_stack);
+fn tun_stack_defaults_to_gvisor_and_respects_saved_choices() {
+    assert_eq!(TunSettings::default().stack, "gvisor");
+    let missing: TunSettings = serde_json::from_value(json!({})).unwrap();
+    assert_eq!(missing.stack, "gvisor");
+
     for stack in ["system", "mixed", "gvisor"] {
         let tun: TunSettings = serde_json::from_value(json!({"stack": stack})).unwrap();
         assert_eq!(tun.stack, stack);

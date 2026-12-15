@@ -25,7 +25,7 @@ impl Default for TunSettings {
             enable_ipv6: None,
             auto_route: true,
             strict_route: false,
-            stack: if cfg!(windows) { "gvisor" } else { "system" }.into(),
+            stack: "gvisor".into(),
             icmp: IcmpPolicy::Rules,
         }
     }
