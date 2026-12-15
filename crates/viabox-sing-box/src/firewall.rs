@@ -1,4 +1,4 @@
-use std::{io, net::IpAddr, path::Path};
+use std::{io, path::Path};
 
 use serde_json::Value;
 use windows::{
@@ -20,44 +20,29 @@ const RULE_NOT_FOUND: HRESULT = HRESULT(0x80070002_u32 as i32);
 const DESCRIPTION: &str = "ViaBox TUN TCP";
 
 pub(super) async fn ensure_tun_rule(executable: &Path, config: &Value) -> io::Result<()> {
-    let addresses = tun_addresses(config);
-    if addresses.is_empty() {
+    let Some(scope) = tun_rule_scope(config) else {
         return Ok(());
-    }
+    };
 
     let path = dunce::simplified(executable).to_owned();
     tokio::task::spawn_blocking(move || {
         let path = path
             .to_str()
             .ok_or_else(|| io::Error::other("invalid sing-box path"))?;
-        register(path, &addresses).map_err(io::Error::other)
+        register(path, scope).map_err(io::Error::other)
     })
     .await?
 }
 
-fn tun_addresses(config: &Value) -> String {
-    let mut addresses = Vec::new();
-    for inbound in config["inbounds"].as_array().into_iter().flatten() {
-        if inbound["type"] != "tun"
-            || !matches!(inbound["stack"].as_str(), Some("system" | "mixed"))
-        {
-            continue;
-        }
-        let address = &inbound["address"];
-        let entries = address
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_else(|| std::slice::from_ref(address));
-        for entry in entries {
-            if let Some((ip, _)) = entry.as_str().and_then(|value| value.split_once('/'))
-                && let Ok(ip) = ip.parse::<IpAddr>()
-                && !ip.is_unspecified()
-            {
-                addresses.push(ip.to_string());
-            }
-        }
-    }
-    addresses.join(",")
+fn tun_rule_scope(config: &Value) -> Option<&'static str> {
+    config["inbounds"]
+        .as_array()?
+        .iter()
+        .any(|inbound| {
+            inbound["type"] == "tun"
+                && matches!(inbound["stack"].as_str(), Some("system" | "mixed"))
+        })
+        .then_some("*")
 }
 
 struct Apartment;
@@ -112,13 +97,23 @@ mod tests {
 
     #[test]
     fn only_system_tcp_listeners_need_firewall_rules() {
-        assert!(tun_addresses(&json!({})).is_empty());
+        assert_eq!(tun_rule_scope(&json!({})), None);
         let config = json!({"inbounds":[
             {"type":"mixed","listen":"0.0.0.0"},
-            {"type":"tun","stack":"gvisor","address":["10.0.0.1/30"]},
-            {"type":"tun","stack":"system","address":["10.10.74.1/30","fd00::1/126"]},
-            {"type":"tun","stack":"mixed","address":"172.19.0.1/30"}
+            {"type":"tun","stack":"gvisor","address":["10.0.0.1/30"]}
         ]});
-        assert_eq!(tun_addresses(&config), "10.10.74.1,fd00::1,172.19.0.1");
+        assert_eq!(tun_rule_scope(&config), None);
+    }
+
+    #[test]
+    fn changing_tun_addresses_keeps_all_local_ips_in_scope() {
+        for stack in ["system", "mixed"] {
+            let mut config = json!({"inbounds":[
+                {"type":"tun","stack":stack,"address":"172.19.0.1/30"}
+            ]});
+            assert_eq!(tun_rule_scope(&config), Some("*"));
+            config["inbounds"][0]["address"] = json!(["10.10.74.1/30", "fd00::1/126"]);
+            assert_eq!(tun_rule_scope(&config), Some("*"));
+        }
     }
 }
