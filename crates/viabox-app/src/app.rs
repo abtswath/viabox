@@ -1,10 +1,12 @@
 use crate::i18n::tr;
+#[cfg(windows)]
+use crate::state::model;
 use crate::{
     backend::{self, Backend},
     layout::Layout,
     pages,
     router::{Router, mount},
-    state::{Session, model},
+    state::Session,
     theme,
 };
 #[cfg(windows)]
@@ -122,6 +124,7 @@ pub fn run(resume_tun: bool) {
 #[derive(Default)]
 struct WindowState {
     handle: Option<AnyWindowHandle>,
+    #[cfg(not(target_os = "linux"))]
     opening: bool,
     quitting: bool,
     #[cfg(windows)]
@@ -248,6 +251,7 @@ pub(crate) fn quit(cx: &mut App) {
     .detach();
 }
 
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn show_main_window(cx: &mut App) {
     let state = cx.global::<WindowState>();
     if state.opening || state.quitting {
