@@ -72,7 +72,7 @@ jobs:
       - name: Run workspace tests
         run: cargo test --workspace --locked
 
-      - name: Package Windows ZIP and installer
+      - name: Package Windows portable ZIP and installer
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -131,7 +131,7 @@ jobs:
         run: |
           version=${GITHUB_REF_NAME#v}
 
-          for suffix in windows-amd64.zip windows-amd64-setup.exe linux-amd64.tar.gz linux-amd64.deb linux-amd64.rpm; do
+          for suffix in windows-amd64-portable.zip windows-amd64-setup.exe linux-amd64.tar.gz linux-amd64.deb linux-amd64.rpm; do
               file="viabox-$version-$suffix"
               test -s "dist/$file"
               (cd dist && sha256sum --check "$file.sha256")

@@ -210,7 +210,7 @@ try {
         "Source archive: $repository/archive/refs/tags/$tag.tar.gz"
     ) | Set-Content -LiteralPath (Join-Path $licenses 'sing-box-source.txt') -Encoding ascii
 
-    $zipName = "$packageName.zip"
+    $zipName = "$packageName-portable.zip"
     Compress-Archive -LiteralPath $bundle -DestinationPath (Join-Path $stage $zipName)
     $artifacts = @($zipName)
     if ($Installer) {
