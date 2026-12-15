@@ -109,6 +109,42 @@ fn validates_group_cycles_and_preserves_json_overrides() {
 }
 
 #[test]
+fn tun_extension_follows_the_switch_and_preserves_generated_fields() {
+    let mut profile = Profile::default();
+    profile.extension = json!({"inbounds":[
+        {"type":"tun","tag":"tun","mtu":1400,"exclude_interface":["eth0"],"address":[]},
+        {"type":"socks","tag":"extra","listen_port":1080}
+    ]});
+    profile.settings.tun_enabled = true;
+    let preview = profile.preview(".").unwrap();
+    let inbounds = preview.config["inbounds"].as_array().unwrap();
+    assert_eq!(inbounds.len(), 3);
+    assert_eq!(inbounds[0]["tag"], "extra");
+    assert_eq!(inbounds[1], preview.base["inbounds"][0]);
+    let mut expected = preview.base["inbounds"][1].clone();
+    expected["mtu"] = json!(1400);
+    expected["exclude_interface"] = json!(["eth0"]);
+    assert_eq!(inbounds[2], expected);
+    assert_eq!(
+        preview.overrides,
+        [
+            viabox_core::ConfigOverride::Value("inbounds[tag=tun].mtu".into()),
+            viabox_core::ConfigOverride::Prepend("inbounds".into()),
+        ]
+    );
+
+    profile.settings.tun_enabled = false;
+    let disabled = profile.preview(".").unwrap();
+    assert_eq!(
+        disabled.config["inbounds"],
+        json!([inbounds[0], inbounds[1]])
+    );
+
+    profile.settings.tun_enabled = true;
+    assert_eq!(profile.preview(".").unwrap().config, preview.config);
+}
+
+#[test]
 fn tun_ipv6_preserves_custom_addresses_and_respects_the_switch() {
     let mut profile = Profile::default();
     profile.settings.tun_enabled = true;

@@ -66,6 +66,60 @@ mod tests {
     }
 
     #[test]
+    fn extension_merges_matching_tags_in_place_and_prepends_only_new_items() {
+        let (config, overrides) = merge_config(
+            json!({
+                "outbounds": [
+                    {"tag":"direct","type":"direct"},
+                    {"tag":"proxy","tls":{"enabled":true,"alpn":["h2"]}}
+                ],
+                "dns":{"servers":[{"tag":"proxy","server":"192.0.2.1"}]}
+            }),
+            &json!({
+                "outbounds": [
+                    {"tag":"extra"},
+                    {"tag":"proxy","tls":{"alpn":["h3"],"server_name":"example.test"}},
+                    {"type":"direct"},
+                    {"tag":"proxy","tls":{"enabled":false}}
+                ],
+                "dns":{"servers":[{"tag":"proxy","server_port":53}]}
+            }),
+        );
+
+        assert_eq!(
+            config["outbounds"],
+            json!([
+                {"tag":"extra"},
+                {"type":"direct"},
+                {"tag":"direct","type":"direct"},
+                {"tag":"proxy","tls":{"enabled":false,"alpn":["h3","h2"],"server_name":"example.test"}}
+            ])
+        );
+        assert_eq!(
+            config["dns"]["servers"],
+            json!([
+                {"tag":"proxy","server":"192.0.2.1","server_port":53}
+            ])
+        );
+        assert_eq!(
+            overrides,
+            [
+                ConfigOverride::Prepend("outbounds[tag=proxy].tls.alpn".into()),
+                ConfigOverride::Value("outbounds[tag=proxy].tls.enabled".into()),
+                ConfigOverride::Prepend("outbounds".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn empty_and_non_string_tags_do_not_identify_array_entries() {
+        let items = json!([{"tag":""},{"tag":" "},{"tag":1},{"tag":null},{}]);
+        let (config, overrides) = merge_config(json!({"items":items}), &json!({"items":items}));
+        assert_eq!(config["items"].as_array().unwrap().len(), 10);
+        assert_eq!(overrides, [ConfigOverride::Prepend("items".into())]);
+    }
+
+    #[test]
     fn group_references_multiple_sources_and_selects_lowest_latency() {
         let node = |id, name: &str, source, delay| Node {
             flow: String::new(),

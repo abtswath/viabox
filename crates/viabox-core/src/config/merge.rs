@@ -33,10 +33,7 @@ fn merge_value(
             }
         }
     } else if let (Some(base), Some(extension)) = (base.as_array_mut(), extension.as_array()) {
-        if !extension.is_empty() {
-            base.splice(..0, extension.iter().cloned());
-            overrides.push(ConfigOverride::Prepend(path.to_owned()));
-        }
+        merge_array(base, extension, path, overrides);
     } else if base != extension {
         overrides.push(if base.is_array() || extension.is_array() {
             ConfigOverride::Replace(path.to_owned())
@@ -44,5 +41,38 @@ fn merge_value(
             ConfigOverride::Value(path.to_owned())
         });
         *base = extension.clone();
+    }
+}
+
+fn merge_array(
+    base: &mut Vec<Value>,
+    extension: &[Value],
+    path: &str,
+    overrides: &mut Vec<ConfigOverride>,
+) {
+    let mut additions = Vec::new();
+    for item in extension {
+        let Some(tag) = item["tag"].as_str().filter(|tag| !tag.trim().is_empty()) else {
+            additions.push(item.clone());
+            continue;
+        };
+
+        if let Some(existing) = base.iter_mut().find(|entry| entry["tag"] == tag) {
+            merge_value(existing, item, &format!("{path}[tag={tag}]"), overrides);
+        } else if path == "inbounds"
+            && tag == "tun"
+            && (item.get("type").is_none() || item["type"] == "tun")
+            && base.iter().any(|entry| entry["tag"] == super::MIXED_TAG)
+        {
+            // Keep the managed TUN patch dormant while the dashboard switch is off.
+            continue;
+        } else {
+            additions.push(item.clone());
+        }
+    }
+
+    if !additions.is_empty() {
+        base.splice(..0, additions);
+        overrides.push(ConfigOverride::Prepend(path.to_owned()));
     }
 }
