@@ -74,15 +74,54 @@ pub(crate) fn enabled() -> Result<bool, AppError> {
         .map_err(|e| AppError::cause("error.linux_autostart", e))
 }
 
+fn startup_executable(exe: PathBuf, appdir: Option<PathBuf>, appimage: Option<PathBuf>) -> PathBuf {
+    // The AppImage mount only exists for the lifetime of this process.
+    if let (Some(dir), Some(image)) = (appdir, appimage)
+        && dir.is_absolute()
+        && exe.starts_with(dir)
+        && image.is_absolute()
+    {
+        return image;
+    }
+
+    exe
+}
+
 pub(crate) fn set_enabled(enabled: bool) -> Result<(), AppError> {
     entry_path()
-        .and_then(|path| configure(&path, &env::current_exe()?, enabled))
+        .and_then(|path| {
+            let exe = startup_executable(
+                env::current_exe()?,
+                env::var_os("APPDIR").map(PathBuf::from),
+                env::var_os("APPIMAGE").map(PathBuf::from),
+            );
+            configure(&path, &exe, enabled)
+        })
         .map_err(|e| AppError::cause("error.linux_autostart", e))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uses_appimage_path_only_for_its_own_mount() {
+        let dir = PathBuf::from("/tmp/.mount_viabox");
+        let image = PathBuf::from("/home/test/ViaBox.AppImage");
+        let installed = PathBuf::from("/usr/lib/viabox/viabox");
+        assert_eq!(
+            startup_executable(
+                dir.join("usr/bin/viabox"),
+                Some(dir.clone()),
+                Some(image.clone())
+            ),
+            image
+        );
+        assert_eq!(
+            startup_executable(installed.clone(), Some(dir), Some(image)),
+            installed
+        );
+    }
 
     #[test]
     fn desktop_entry_handles_spaces_and_field_codes() {
