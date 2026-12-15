@@ -10,6 +10,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 output="$root/dist"
 sing_box_archive=
 system_packages=true
+tarball=true
 while (( $# > 0 )); do
     case "$1" in
         --portable-only)
@@ -18,6 +19,10 @@ while (( $# > 0 )); do
             ;;
         --system-packages)
             system_packages=true
+            shift
+            ;;
+        --no-tar)
+            tarball=false
             shift
             ;;
         --output)
@@ -31,7 +36,7 @@ while (( $# > 0 )); do
             shift 2
             ;;
         -h|--help)
-            printf '%s\n' 'Usage: bash packaging/linux/package.sh [--portable-only | --system-packages] [--output DIR] [--sing-box-archive FILE]'
+            printf '%s\n' 'Usage: bash packaging/linux/package.sh [--portable-only | --system-packages] [--no-tar] [--output DIR] [--sing-box-archive FILE]'
             exit 0
             ;;
         *) fail "Unknown option: $1" ;;
@@ -39,12 +44,12 @@ while (( $# > 0 )); do
 done
 
 [[ $(uname -s) == Linux ]] || fail 'Run the Linux packaging script on Linux.'
-for command in cargo curl git jq readelf sha256sum tar; do
+for command in cargo curl git jq readelf sha256sum tar mksquashfs desktop-file-validate; do
     command -v "$command" >/dev/null || fail "Missing build tool: $command"
 done
 
 if [[ $system_packages == true ]]; then
-    for tool in dpkg-deb rpmbuild rpm rpmdb desktop-file-validate; do
+    for tool in dpkg-deb rpmbuild rpm rpmdb; do
         command -v "$tool" >/dev/null || fail "Missing packaging tool: $tool"
     done
 fi
@@ -130,9 +135,13 @@ printf '%s\n' \
     "Source archive: $repository/archive/refs/tags/$tag.tar.gz" \
     >"$bundle/licenses/sing-box-source.txt"
 
-artifact="$package_name.tar.gz"
-tar --owner=0 --group=0 --numeric-owner -czf "$stage/$artifact" -C "$stage" -- "$package_name"
-artifacts=("$artifact")
+bash "$root/packaging/linux/appimage.sh" "$bundle" "$architecture"
+artifacts=("$package_name.AppImage")
+
+if [[ $tarball == true ]]; then
+    tar --owner=0 --group=0 --numeric-owner -czf "$stage/$package_name.tar.gz" -C "$stage" -- "$package_name"
+    artifacts+=("$package_name.tar.gz")
+fi
 
 if [[ $system_packages == true ]]; then
     bash "$root/packaging/linux/system-packages.sh" "$bundle" "$stage" "$version" "$architecture"
