@@ -62,7 +62,7 @@ rpmbuild -bb --dbpath "$rpm_root/db" --target "$rpm_arch" --define "_topdir $rpm
 cp "$rpm_root/RPMS/$rpm_arch/viabox-$native_version-1.$rpm_arch.rpm" "$stage/$prefix.rpm"
 rpm --dbpath "$rpm_root/db" -qpl "$stage/$prefix.rpm" > "$stage/rpm-files.txt"
 
-install -d "$payload/DEBIAN"
+install -d -m 0755 "$payload/DEBIAN"
 cat > "$payload/DEBIAN/control" <<EOF
 Package: viabox
 Version: $native_version

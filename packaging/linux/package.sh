@@ -51,7 +51,8 @@ fi
 
 mkdir -p -- "$output"
 output=$(cd -- "$output" && pwd)
-stage=$(mktemp -d -- "$output/.viabox-package.XXXXXXXX")
+# Windows-mounted output directories under WSL may report every mode as 0777.
+stage=$(mktemp -d -- /var/tmp/viabox-package.XXXXXXXX)
 trap 'rm -rf -- "$stage"' EXIT
 
 manifest="$root/Cargo.toml"
@@ -138,8 +139,11 @@ if [[ $system_packages == true ]]; then
     artifacts+=("$package_name.deb" "$package_name.rpm")
 fi
 
+publish=$(mktemp -d -- "$output/.viabox-package.XXXXXXXX")
+trap 'rm -rf -- "$stage" "$publish"' EXIT
 for artifact in "${artifacts[@]}"; do
     (cd -- "$stage" && sha256sum -- "$artifact" > "$artifact.sha256")
-    mv -f -- "$stage/$artifact" "$stage/$artifact.sha256" "$output/"
+    cp -- "$stage/$artifact" "$stage/$artifact.sha256" "$publish/"
+    mv -f -- "$publish/$artifact" "$publish/$artifact.sha256" "$output/"
     printf '%s\n' "$output/$artifact"
 done
