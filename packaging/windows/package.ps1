@@ -127,10 +127,15 @@ if ($LASTEXITCODE -ne 0 -or -not $build['viabox']) {
 
 $architecture = Get-ExecutableArchitecture $build['viabox']
 $packageName = "viabox-$($package.version)-windows-$architecture"
-$release = Invoke-RestMethod -UseBasicParsing -TimeoutSec 60 -Uri 'https://api.github.com/repos/SagerNet/sing-box/releases/latest' -Headers @{
+$releaseApi = 'https://api.github.com/repos/SagerNet/sing-box/releases'
+$headers = @{
     Accept = 'application/vnd.github+json'
     'X-GitHub-Api-Version' = '2022-11-28'
 }
+if ($env:GH_TOKEN) {
+    $headers.Authorization = "Bearer $env:GH_TOKEN"
+}
+$release = Invoke-RestMethod -UseBasicParsing -TimeoutSec 60 -Uri "$releaseApi/latest" -Headers $headers
 $tag = $release.tag_name
 if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
     throw "Unexpected latest sing-box release tag: $tag"
@@ -155,8 +160,15 @@ $stage = Join-Path $outputPath $stageName
 try {
     if (-not $SingBoxArchive) {
         $SingBoxArchive = Join-Path $stage $archiveName
-        Write-Host "Downloading $($asset.browser_download_url)"
-        Invoke-WebRequest -UseBasicParsing -TimeoutSec 180 -Uri $asset.browser_download_url -OutFile $SingBoxArchive
+        $downloadUrl = $asset.browser_download_url
+        $downloadHeaders = @{}
+        if ($env:GH_TOKEN) {
+            $downloadUrl = "$releaseApi/assets/$($asset.id)"
+            $downloadHeaders = $headers.Clone()
+            $downloadHeaders.Accept = 'application/octet-stream'
+        }
+        Write-Host "Downloading $downloadUrl"
+        Invoke-WebRequest -UseBasicParsing -TimeoutSec 180 -Uri $downloadUrl -Headers $downloadHeaders -OutFile $SingBoxArchive
     }
     if ((Get-FileHash -LiteralPath $SingBoxArchive -Algorithm SHA256).Hash -ne $expectedHash) {
         throw "$SingBoxArchive does not match $archiveName. Expected SHA-256 $expectedHash."

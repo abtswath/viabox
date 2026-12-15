@@ -68,9 +68,15 @@ case "$elf_header" in
 esac
 
 repository='https://github.com/SagerNet/sing-box'
+release_api='https://api.github.com/repos/SagerNet/sing-box/releases'
+auth_header=
+if [[ -n ${GH_TOKEN:-} ]]; then
+    auth_header="Authorization: Bearer $GH_TOKEN"
+fi
+# Read the optional token from stdin to keep it out of curl's arguments.
 release=$(curl --fail --silent --show-error --location --connect-timeout 15 --max-time 60 \
     -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
-    'https://api.github.com/repos/SagerNet/sing-box/releases/latest')
+    -H @- "$release_api/latest" <<<"$auth_header")
 tag=$(jq -er '.tag_name' <<<"$release")
 [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Unexpected latest sing-box release tag: $tag"
 engine_version=${tag#v}
@@ -85,9 +91,16 @@ expected_hash=${BASH_REMATCH[1],,}
 
 if [[ -z $sing_box_archive ]]; then
     sing_box_archive="$stage/$archive_name"
-    printf 'Downloading %s\n' "$download_url"
+    archive_url=$download_url
+    download_headers=()
+    if [[ -n $auth_header ]]; then
+        asset_id=$(jq -er '.id' <<<"$asset")
+        archive_url="$release_api/assets/$asset_id"
+        download_headers=(-H 'Accept: application/octet-stream' -H 'X-GitHub-Api-Version: 2022-11-28')
+    fi
+    printf 'Downloading %s\n' "$archive_url"
     curl --fail --silent --show-error --location --connect-timeout 15 --max-time 180 \
-        --output "$sing_box_archive" "$download_url"
+        -H @- "${download_headers[@]}" --output "$sing_box_archive" "$archive_url" <<<"$auth_header"
 fi
 actual_hash=$(sha256sum <"$sing_box_archive")
 [[ ${actual_hash%% *} == "$expected_hash" ]] || fail "$sing_box_archive does not match $archive_name. Expected SHA-256 $expected_hash."
