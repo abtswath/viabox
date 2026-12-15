@@ -9,9 +9,13 @@ fail() {
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 output="$root/dist"
 sing_box_archive=
-system_packages=false
+system_packages=true
 while (( $# > 0 )); do
     case "$1" in
+        --portable-only)
+            system_packages=false
+            shift
+            ;;
         --system-packages)
             system_packages=true
             shift
@@ -27,7 +31,7 @@ while (( $# > 0 )); do
             shift 2
             ;;
         -h|--help)
-            printf '%s\n' 'Usage: bash packaging/linux/package.sh [--system-packages] [--output DIR] [--sing-box-archive FILE]'
+            printf '%s\n' 'Usage: bash packaging/linux/package.sh [--portable-only | --system-packages] [--output DIR] [--sing-box-archive FILE]'
             exit 0
             ;;
         *) fail "Unknown option: $1" ;;

@@ -92,11 +92,11 @@ jobs:
               throw "Inno Setup installation failed with exit code $($process.ExitCode)."
           }
 
-          ./packaging/windows/package.ps1 -Installer -IsccPath (Join-Path $compiler 'ISCC.exe')
+          ./packaging/windows/package.ps1 -IsccPath (Join-Path $compiler 'ISCC.exe')
 
       - name: Package Linux archive
         if: runner.os == 'Linux'
-        run: bash packaging/linux/package.sh --system-packages
+        run: bash packaging/linux/package.sh
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

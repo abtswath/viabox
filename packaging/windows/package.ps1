@@ -2,7 +2,7 @@
 param(
     [string]$Output,
     [string]$SingBoxArchive,
-    [switch]$Installer,
+    [switch]$Installer = $true,
     [string]$IsccPath,
     [ValidatePattern('^[A-Fa-f0-9]{40}$')]
     [string]$SigningCertificateThumbprint
