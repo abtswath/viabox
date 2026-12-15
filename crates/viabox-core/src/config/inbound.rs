@@ -10,6 +10,8 @@ pub struct TunSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enable_ipv6: Option<bool>,
     pub auto_route: bool,
+    #[cfg(target_os = "linux")]
+    pub auto_redirect: bool,
     pub strict_route: bool,
     pub stack: String,
     pub icmp: IcmpPolicy,
@@ -24,6 +26,8 @@ impl Default for TunSettings {
             route_exclude: Vec::new(),
             enable_ipv6: None,
             auto_route: true,
+            #[cfg(target_os = "linux")]
+            auto_redirect: true,
             strict_route: false,
             stack: "gvisor".into(),
             icmp: IcmpPolicy::Rules,

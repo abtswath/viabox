@@ -59,6 +59,16 @@ fn merge_array(
 
         if let Some(existing) = base.iter_mut().find(|entry| entry["tag"] == tag) {
             merge_value(existing, item, &format!("{path}[tag={tag}]"), overrides);
+
+            #[cfg(target_os = "linux")]
+            if path == "inbounds"
+                && existing["type"] == "tun"
+                && item["auto_route"] == false
+                && item.get("auto_redirect").is_none()
+                && existing["auto_redirect"] == true
+            {
+                existing["auto_redirect"] = Value::Bool(false);
+            }
         } else if path == "inbounds"
             && tag == "tun"
             && (item.get("type").is_none() || item["type"] == "tun")

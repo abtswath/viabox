@@ -325,6 +325,7 @@ settings:
   mixed: "Mixed"
   ipv6: "Enable IPv6"
   auto_route: "Automatic routing"
+  auto_redirect: "Automatic redirection"
   strict_route: "Strict routing"
   invalid_mtu: "MTU must be between 576 and 65535"
   icmp: "ICMP routing"

@@ -380,7 +380,19 @@ fn settings_panel(
             tr("settings.auto_route"),
             |prefs| prefs.tun.auto_route,
             |prefs, value| prefs.tun.auto_route = value,
-        ))
+        ));
+
+    #[cfg(target_os = "linux")]
+    let tun = tun.item(
+        toggle(
+            tr("settings.auto_redirect"),
+            |prefs| prefs.tun.auto_route && prefs.tun.auto_redirect,
+            |prefs, value| prefs.tun.auto_redirect = value,
+        )
+        .disabled(!prefs.tun.auto_route),
+    );
+
+    let tun = tun
         .item(toggle(
             tr("settings.strict_route"),
             |prefs| prefs.tun.strict_route,

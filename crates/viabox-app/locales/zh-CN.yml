@@ -325,6 +325,7 @@ settings:
   mixed: "混合"
   ipv6: "启用 IPv6"
   auto_route: "自动路由"
+  auto_redirect: "自动重定向"
   strict_route: "严格路由"
   invalid_mtu: "MTU 须为 576–65535"
   icmp: "ICMP 路由策略"

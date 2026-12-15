@@ -328,6 +328,10 @@ impl Profile {
                 "type":"tun","tag":"tun","address":addresses,"mtu":tun.mtu,
                 "auto_route":tun.auto_route,"strict_route":tun.strict_route,"stack":tun.stack,
             });
+            #[cfg(target_os = "linux")]
+            {
+                inbound["auto_redirect"] = json!(tun.auto_route && tun.auto_redirect);
+            }
             if let Some(name) = &tun.name {
                 inbound["interface_name"] = json!(name);
             }

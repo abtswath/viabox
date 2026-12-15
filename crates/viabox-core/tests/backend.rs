@@ -144,6 +144,39 @@ fn tun_extension_follows_the_switch_and_preserves_generated_fields() {
     assert_eq!(profile.preview(".").unwrap().config, preview.config);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn tun_auto_redirect_defaults_on_and_requires_auto_route() {
+    let mut profile = Profile::default();
+    profile.settings.tun_enabled = true;
+    profile.settings.tun = serde_json::from_value(json!({"auto_route":true})).unwrap();
+    let redirect =
+        |p: &Profile| p.preview(".").unwrap().config["inbounds"][1]["auto_redirect"].clone();
+    assert_eq!(redirect(&profile), true);
+    profile.settings.tun.auto_route = false;
+    assert_eq!(redirect(&profile), false);
+    profile.settings.tun.auto_route = true;
+    assert_eq!(redirect(&profile), true);
+    profile.extension = json!({"inbounds":[{"tag":"tun","auto_route":false}]});
+    assert_eq!(redirect(&profile), false);
+    profile.extension = json!({"inbounds":[{"tag":"tun","auto_redirect":false}]});
+    assert_eq!(redirect(&profile), false);
+    profile.extension = json!({});
+    profile.settings.tun.auto_redirect = false;
+    let saved = serde_json::to_value(&profile.settings.tun).unwrap();
+    profile.settings.tun = serde_json::from_value(saved).unwrap();
+    assert_eq!(redirect(&profile), false);
+}
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn tun_does_not_generate_auto_redirect_outside_linux() {
+    let mut profile = Profile::default();
+    profile.settings.tun_enabled = true;
+    let config = profile.preview(".").unwrap().config;
+    assert!(config["inbounds"][1].get("auto_redirect").is_none());
+}
+
 #[test]
 fn tun_ipv6_preserves_custom_addresses_and_respects_the_switch() {
     let mut profile = Profile::default();
