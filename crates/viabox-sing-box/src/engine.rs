@@ -265,9 +265,14 @@ async fn prepare(
     tokio::fs::create_dir_all(&options.work_dir).await?;
     let work_dir = tokio::fs::canonicalize(&options.work_dir).await?;
     let executable = tokio::fs::canonicalize(&options.executable).await?;
-    let files = tempfile::Builder::new()
-        .prefix("instance-")
-        .tempdir_in(&work_dir)?;
+    let mut instance = tempfile::Builder::new();
+    instance.prefix("instance-");
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        instance.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let files = instance.tempdir_in(&work_dir)?;
     let config_path = files.path().join("config.json");
     tokio::fs::write(&config_path, serde_json::to_vec_pretty(&config)?).await?;
     Ok(Prepared {
@@ -278,6 +283,38 @@ async fn prepare(
         config_path,
         files,
     })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[tokio::test]
+async fn tun_config_is_in_a_private_instance_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let data = tempfile::tempdir().unwrap();
+    let options = EngineOptions {
+        executable: std::env::current_exe().unwrap(),
+        work_dir: data.path().join("engine"),
+        api_port: 0,
+        api_secret: None,
+    };
+    let config = json!({"inbounds": [{"type": "tun"}]});
+    let prepared = prepare(&options, &config, StartPermissions { tun: true })
+        .await
+        .unwrap();
+    let directory = prepared.config_path.parent().unwrap();
+    assert_eq!(directory.parent(), Some(prepared.work_dir.as_path()));
+    assert!(
+        directory
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("instance-")
+    );
+    assert_eq!(
+        directory.metadata().unwrap().permissions().mode() & 0o777,
+        0o700
+    );
 }
 
 impl Prepared {
