@@ -5,7 +5,7 @@ app:
   restart_admin: "Restart as administrator"
   request_failed: "Could not request administrator privileges"
   restart_failed: "Could not restart as administrator"
-  tray_unavailable: "The system tray is unavailable. The window will stay open."
+  tray_unavailable: "The system tray is unavailable. Quit ViaBox and stop sing-box?"
 
 common:
   cancel: "Cancel"

@@ -9,7 +9,6 @@ use crate::{
     state::Session,
     theme,
 };
-#[cfg(any(windows, target_os = "linux"))]
 use gpui_kit::component::WindowExt;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Entity, Global, QuitMode, Result, Task, Window,
@@ -250,25 +249,47 @@ fn finish_tun_elevation(cx: &mut App) {
 }
 
 pub(crate) fn can_close_window(window: &mut Window, cx: &mut App) -> bool {
+    if window.focused(cx).is_some()
+        && !window.has_active_dialog(cx)
+        && cx
+            .try_global::<Router>()
+            .is_some_and(|router| router.state().read(cx).current() == "/settings")
+    {
+        crate::ui::after_input_blur(window, cx, |window, cx| {
+            if can_hide_window(window, cx) {
+                window.remove_window();
+            }
+        });
+        return false;
+    }
+
+    can_hide_window(window, cx)
+}
+
+fn can_hide_window(window: &mut Window, cx: &mut App) -> bool {
     #[cfg(windows)]
     let available = crate::tray::ensure_registered(cx);
     #[cfg(target_os = "linux")]
     let available = crate::linux_tray::available(cx);
     #[cfg(not(any(windows, target_os = "linux")))]
     let available = true;
-    if !available {
-        crate::ui::toast(window, cx, Err(tr("app.tray_unavailable").into()));
-        return false;
+    if available {
+        return true;
     }
-    if window.focused(cx).is_some()
-        && cx
-            .try_global::<Router>()
-            .is_some_and(|router| router.state().read(cx).current() == "/settings")
-    {
-        crate::ui::after_input_blur(window, cx, |window, _| window.remove_window());
-        return false;
+
+    if !window.has_active_dialog(cx) && !cx.global::<WindowState>().quitting {
+        crate::ui::confirm_action(
+            tr("tray.quit"),
+            tr("app.tray_unavailable"),
+            window,
+            cx,
+            |cx| {
+                quit(cx);
+                Ok(())
+            },
+        );
     }
-    true
+    false
 }
 
 pub(crate) fn quit(cx: &mut App) {
