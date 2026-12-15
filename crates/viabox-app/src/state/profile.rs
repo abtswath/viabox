@@ -14,6 +14,8 @@ pub struct ProfileState {
     pub(crate) engine_epoch: Option<String>,
     pub(crate) applying_changes: bool,
     pub(crate) tun_changing: bool,
+    #[cfg(target_os = "linux")]
+    pub(crate) tun_authorized: Option<bool>,
     pub engine_status: EngineStatus,
     pub proxy: bool,
     pub(crate) runtime_groups: HashMap<Id, GroupMember>,
@@ -49,6 +51,8 @@ impl ProfileState {
             engine_epoch: None,
             applying_changes: false,
             tun_changing: false,
+            #[cfg(target_os = "linux")]
+            tun_authorized: None,
             proxy: false,
             runtime_groups: Default::default(),
         }

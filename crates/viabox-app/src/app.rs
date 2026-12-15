@@ -9,7 +9,7 @@ use crate::{
     state::Session,
     theme,
 };
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use gpui_kit::component::WindowExt;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Entity, Global, QuitMode, Result, Task, Window,
@@ -135,6 +135,41 @@ struct WindowState {
 }
 
 impl Global for WindowState {}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn confirm_tun_access(window: &mut Window, cx: &mut App) {
+    use gpui_kit::{ParentElement, component::checkbox::Checkbox};
+    use std::{cell::Cell, rc::Rc};
+
+    let remember = Rc::new(Cell::new(false));
+    window.open_alert_dialog(cx, move |dialog, _, _| {
+        let checkbox = remember.clone();
+        let choice = remember.clone();
+        dialog
+            .confirm()
+            .title(tr("app.tun_admin"))
+            .description(tr("app.linux_tun_prompt"))
+            .child(
+                Checkbox::new("remember-tun-access")
+                    .label(tr("settings.remember_tun"))
+                    .checked(remember.get())
+                    .on_change(move |checked, window, _| {
+                        checkbox.set(*checked);
+                        window.refresh();
+                    }),
+            )
+            .cancel_text(tr("common.cancel"))
+            .ok_text(tr("ui.confirm"))
+            .on_ok(move |_, window, cx| {
+                if choice.get() {
+                    backend::set_tun_access(cx, true, Some(window.window_handle()));
+                } else {
+                    backend::change_tun(cx, window.window_handle(), true);
+                }
+                true
+            })
+    });
+}
 
 #[cfg(windows)]
 pub(crate) fn confirm_tun_elevation(window: &mut Window, cx: &mut App) {

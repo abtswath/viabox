@@ -28,6 +28,9 @@ mod theme;
 #[cfg(windows)]
 #[path = "platform/windows/tray.rs"]
 mod tray;
+#[cfg(target_os = "linux")]
+#[path = "platform/linux/tun_access.rs"]
+mod tun_access;
 mod ui;
 
 fn main() {

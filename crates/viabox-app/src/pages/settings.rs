@@ -95,12 +95,9 @@ impl Render for SettingsPage {
         if !output.read(cx).matches(&profile, &text) {
             output.update(cx, |out, cx| out.schedule(profile, dir, text, cx));
         }
-        page().p_0().child(settings_panel(
-            output,
-            draft,
-            preview,
-            &model(cx).read(cx).settings,
-        ))
+        page()
+            .p_0()
+            .child(settings_panel(output, draft, preview, model(cx).read(cx)))
     }
 }
 
@@ -287,8 +284,9 @@ fn settings_panel(
     output: Entity<Preview>,
     draft: Entity<EditorState>,
     preview: Entity<EditorState>,
-    prefs: &NetworkSettings,
+    state: &crate::state::ProfileState,
 ) -> Settings {
+    let prefs = &state.settings;
     let kernel = SettingGroup::new()
         .item(text_setting(
             "settings.port",
@@ -458,6 +456,23 @@ fn settings_panel(
                 Ok(())
             },
         ));
+
+    #[cfg(target_os = "linux")]
+    let tun = if let Some(authorized) = state.tun_authorized {
+        tun.item(
+            SettingItem::new(
+                tr("settings.remember_tun"),
+                SettingField::switch(
+                    move |_| authorized,
+                    |enable, cx| crate::backend::set_tun_access(cx, enable, None),
+                ),
+            )
+            .description(tr("settings.remember_tun_help"))
+            .disabled(state.tun_changing),
+        )
+    } else {
+        tun
+    };
 
     let dns = SettingGroup::new()
         .title(tr("settings.resolution"))

@@ -1,0 +1,41 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+[[ $EUID == 0 && ${PKEXEC_UID:-} =~ ^[1-9][0-9]*$ && $# == 1 ]] || exit 126
+[[ $1 == grant || $1 == revoke ]] || exit 126
+[[ /proc/$PPID/exe -ef /usr/lib/viabox/viabox ]] || exit 126
+[[ $(stat -c %u "/proc/$PPID") == "$PKEXEC_UID" ]] || exit 126
+
+directory=/etc/polkit-1/rules.d
+rule="$directory/49-viabox-tun-$PKEXEC_UID.rules"
+if [[ $1 == revoke ]]; then
+    rm -f -- "$rule"
+    exit 0
+fi
+
+# Only the account resolved by the system may appear in the rule's JavaScript.
+account=$(id -nu "$PKEXEC_UID")
+[[ $account =~ ^[a-zA-Z0-9_.@-]+$ ]] || exit 126
+temporary=$(mktemp "$directory/.viabox-tun.XXXXXXXX")
+trap 'rm -f -- "$temporary"' EXIT
+cat > "$temporary" <<EOF
+polkit.addRule(function(action, subject) {
+    if (!subject.local || !subject.active || subject.user !== "$account") {
+        return;
+    }
+
+    if (action.id === "com.viabox.tun.saved") {
+        return polkit.Result.YES;
+    }
+
+    if (action.id === "com.viabox.tun" &&
+        action.lookup("program") === "/usr/lib/viabox/viabox-tun" &&
+        action.lookup("user") === "root") {
+        return polkit.Result.YES;
+    }
+});
+EOF
+chmod 0644 "$temporary"
+mv -fT -- "$temporary" "$rule"

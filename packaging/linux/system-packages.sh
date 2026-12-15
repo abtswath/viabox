@@ -18,7 +18,7 @@ payload="$stage/payload"
 install -d "$payload/usr/lib/viabox" "$payload/usr/bin"
 cp -a "$bundle/." "$payload/usr/lib/viabox/"
 ln -s ../lib/viabox/viabox "$payload/usr/bin/viabox"
-install -Dm755 "$here/viabox-tun" "$payload/usr/lib/viabox/viabox-tun"
+install -m 755 "$here"/{viabox-tun,viabox-tun-access} "$payload/usr/lib/viabox/"
 install -Dm644 "$here/com.viabox.tun.policy" "$payload/usr/share/polkit-1/actions/com.viabox.tun.policy"
 install -Dm644 "$here/viabox.desktop" "$payload/usr/share/applications/viabox.desktop"
 install -Dm644 "$here/../../assets/icon.svg" "$payload/usr/share/icons/hicolor/scalable/apps/viabox.svg"
@@ -80,7 +80,7 @@ EOF
 dpkg-deb --root-owner-group --build "$payload" "$stage/$prefix.deb"
 dpkg-deb --contents "$stage/$prefix.deb" > "$stage/deb-files.txt"
 
-for file in usr/lib/viabox/{viabox,sing-box,libcronet.so,viabox-tun} usr/share/applications/viabox.desktop usr/share/polkit-1/actions/com.viabox.tun.policy; do
+for file in usr/lib/viabox/{viabox,sing-box,libcronet.so,viabox-tun,viabox-tun-access} usr/share/applications/viabox.desktop usr/share/polkit-1/actions/com.viabox.tun.policy; do
     grep -Fqx "/$file" "$stage/rpm-files.txt"
     grep -Fq "./$file" "$stage/deb-files.txt"
 done

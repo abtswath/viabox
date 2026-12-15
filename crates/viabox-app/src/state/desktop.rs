@@ -5,6 +5,8 @@ use super::*;
 pub(crate) struct DesktopPreferences {
     pub silent: bool,
     pub auto_launch: bool,
+    #[cfg(target_os = "linux")]
+    pub tun_prompted: bool,
     pub theme: usize,
     pub language: crate::i18n::Language,
     #[serde(default = "default_days")]
@@ -20,6 +22,8 @@ impl Default for DesktopPreferences {
         Self {
             silent: false,
             auto_launch: false,
+            #[cfg(target_os = "linux")]
+            tun_prompted: false,
             theme: 0,
             language: Default::default(),
             history_days: 30,

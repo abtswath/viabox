@@ -19,6 +19,8 @@ pub(super) enum Command {
     ApplyPending,
     Restart(Reply<()>),
     Tun(bool, Reply<()>),
+    #[cfg(target_os = "linux")]
+    TunAccess(Option<bool>, Reply<bool>),
     Mode(OutboundMode, Option<Id>, Reply<()>),
     Select(Id, GroupMember, Reply<()>),
     Proxy(bool, Reply<()>),
@@ -255,6 +257,13 @@ impl Command {
             Self::Restart(tx) => {
                 scheduler.apply_when = None;
                 let _ = tx.try_send(apply(core).await);
+            }
+            #[cfg(target_os = "linux")]
+            Self::TunAccess(change, tx) => {
+                tokio::spawn(async move {
+                    let result = crate::tun_access::authorization(change).await;
+                    let _ = tx.try_send(result);
+                });
             }
             Self::Tun(enable, tx) => {
                 let previous = core.profile().clone();

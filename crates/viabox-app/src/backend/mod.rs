@@ -157,6 +157,10 @@ pub(crate) fn open(resume_tun: bool) -> Result<Worker> {
     }
 
     let mut model = ProfileState::new(core.snapshot(), data);
+    #[cfg(target_os = "linux")]
+    if exe == Path::new("/usr/lib/viabox/viabox") {
+        model.tun_authorized = Some(false);
+    }
     let days = desktop.history_days;
     model.tun_changing = resume_tun;
     let startup_tun =
@@ -271,6 +275,21 @@ impl Backend {
 impl Worker {
     pub(crate) fn install(&self, cx: &mut App) {
         cx.set_global(self.backend.clone());
+        #[cfg(target_os = "linux")]
+        if model(cx).read(cx).tun_authorized.is_some() {
+            let response = request(cx, |tx| Command::TunAccess(None, tx));
+            cx.spawn(async move |cx| {
+                let result = response.await;
+                cx.update(|cx| match result {
+                    Ok(saved) => model(cx).update(cx, |state, cx| {
+                        state.tun_authorized = Some(saved);
+                        cx.notify();
+                    }),
+                    Err(error) => report(cx, None, error),
+                });
+            })
+            .detach();
+        }
         #[cfg(any(windows, target_os = "linux"))]
         {
             let (tx, rx) = async_channel::bounded(1);
@@ -402,6 +421,12 @@ pub(crate) fn tun(cx: &mut App, window: &mut Window, enable: bool) {
         return;
     }
 
+    #[cfg(target_os = "linux")]
+    if enable && state.tun_authorized == Some(false) && !desktop(cx).read(cx).tun_prompted {
+        crate::app::confirm_tun_access(window, cx);
+        return;
+    }
+
     #[cfg(windows)]
     if enable {
         match crate::autostart::is_elevated() {
@@ -421,11 +446,15 @@ pub(crate) fn tun(cx: &mut App, window: &mut Window, enable: bool) {
         }
     }
 
+    change_tun(cx, window.window_handle(), enable);
+}
+
+pub(crate) fn change_tun(cx: &mut App, window: AnyWindowHandle, enable: bool) {
+    let handle = model(cx);
     handle.update(cx, |model, cx| {
         model.tun_changing = true;
         cx.notify();
     });
-    let window = window.window_handle();
     let request = request(cx, |tx| Command::Tun(enable, tx));
     cx.spawn(async move |cx| {
         let result = request.await;
@@ -436,6 +465,54 @@ pub(crate) fn tun(cx: &mut App, window: &mut Window, enable: bool) {
             });
             if let Err(error) = result {
                 report(cx, Some(window), error);
+                return;
+            }
+            #[cfg(target_os = "linux")]
+            if enable
+                && handle.read(cx).tun_authorized.is_some()
+                && !desktop(cx).read(cx).tun_prompted
+            {
+                edit_desktop(cx, |prefs| prefs.tun_prompted = true);
+            }
+        });
+    })
+    .detach();
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn set_tun_access(cx: &mut App, enable: bool, start: Option<AnyWindowHandle>) {
+    let handle = model(cx);
+    if handle.read(cx).tun_changing || handle.read(cx).tun_authorized != Some(!enable) {
+        return;
+    }
+    handle.update(cx, |state, cx| {
+        state.tun_changing = true;
+        cx.notify();
+    });
+    let window = start.or_else(|| cx.active_window());
+    let response = request(cx, |tx| Command::TunAccess(Some(enable), tx));
+    cx.spawn(async move |cx| {
+        let result = response.await;
+        cx.update(|cx| {
+            handle.update(cx, |state, cx| {
+                state.tun_changing = false;
+                if let Ok(saved) = result {
+                    state.tun_authorized = Some(saved);
+                }
+                cx.notify();
+            });
+            if let Err(error) = result {
+                report(cx, window, error);
+                return;
+            }
+            let message = if enable {
+                "backend.tun_granted"
+            } else {
+                "backend.tun_revoked"
+            };
+            feedback(cx, window, AppError::key(message), Level::Info);
+            if let Some(window) = start {
+                change_tun(cx, window, true);
             }
         });
     })

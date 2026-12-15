@@ -13,4 +13,39 @@
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/viabox/viabox-tun</annotate>
   </action>
+  <action id="com.viabox.tun.grant">
+    <description>Remember ViaBox TUN authorization</description>
+    <description xml:lang="zh_CN">记住 ViaBox 的 TUN 授权</description>
+    <message>Allow ViaBox to start TUN without a password for this account in active local sessions, including after reboot.</message>
+    <message xml:lang="zh_CN">允许当前账户在本机活动会话中免密启动 ViaBox TUN，重启后仍然有效。</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/viabox/viabox-tun-access</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">grant</annotate>
+  </action>
+  <action id="com.viabox.tun.revoke">
+    <description>Revoke ViaBox TUN authorization</description>
+    <description xml:lang="zh_CN">撤销 ViaBox 的 TUN 授权</description>
+    <message>Revoke passwordless ViaBox TUN startup for this account.</message>
+    <message xml:lang="zh_CN">撤销当前账户免密启动 ViaBox TUN 的权限。</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/viabox/viabox-tun-access</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">revoke</annotate>
+  </action>
+  <action id="com.viabox.tun.saved">
+    <description>Check persistent ViaBox TUN authorization</description>
+    <message>Check whether ViaBox TUN authorization has been saved.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>no</allow_active>
+    </defaults>
+  </action>
 </policyconfig>
