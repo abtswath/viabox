@@ -44,7 +44,7 @@ for command in cargo curl git jq readelf sha256sum tar; do
 done
 
 if [[ $system_packages == true ]]; then
-    for tool in dpkg-deb rpmbuild rpm desktop-file-validate; do
+    for tool in dpkg-deb rpmbuild rpm rpmdb desktop-file-validate; do
         command -v "$tool" >/dev/null || fail "Missing packaging tool: $tool"
     done
 fi

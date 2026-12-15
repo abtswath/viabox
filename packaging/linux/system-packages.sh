@@ -27,7 +27,8 @@ desktop-file-validate "$payload/usr/share/applications/viabox.desktop"
 # A tilde sorts prereleases before the corresponding stable version in both formats.
 native_version=${version/-/~}
 rpm_root="$stage/rpmbuild"
-mkdir -p "$rpm_root"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
+mkdir -p "$rpm_root"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS,db}
+rpmdb --dbpath "$rpm_root/db" --initdb
 
 cat > "$rpm_root/SPECS/viabox.spec" <<EOF
 %global debug_package %{nil}
@@ -56,10 +57,10 @@ cp -a "%{payload}/." "%{buildroot}/"
 /usr/share/polkit-1/actions/com.viabox.tun.policy
 EOF
 
-rpmbuild -bb --target "$rpm_arch" --define "_topdir $rpm_root" \
+rpmbuild -bb --dbpath "$rpm_root/db" --target "$rpm_arch" --define "_topdir $rpm_root" \
     --define "payload $payload" "$rpm_root/SPECS/viabox.spec"
 cp "$rpm_root/RPMS/$rpm_arch/viabox-$native_version-1.$rpm_arch.rpm" "$stage/$prefix.rpm"
-rpm -qpl "$stage/$prefix.rpm" > "$stage/rpm-files.txt"
+rpm --dbpath "$rpm_root/db" -qpl "$stage/$prefix.rpm" > "$stage/rpm-files.txt"
 
 install -d "$payload/DEBIAN"
 cat > "$payload/DEBIAN/control" <<EOF
