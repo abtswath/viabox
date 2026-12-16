@@ -75,6 +75,8 @@ jobs:
       - name: Package Windows portable ZIP and installer
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $url = 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe'
           $installer = Join-Path $env:RUNNER_TEMP 'inno-setup.exe'
@@ -96,6 +98,8 @@ jobs:
 
       - name: Package Linux DEB, RPM and AppImage
         if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash packaging/linux/package.sh --no-tar
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
