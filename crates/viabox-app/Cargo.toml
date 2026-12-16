@@ -20,8 +20,8 @@ viabox-core.workspace = true
 serde_json.workspace = true
 chrono = "0.4"
 regex = "1"
-gpui-kit = { version = "0.13.0", features = ["tree-sitter"] }
-gpui-devtools = { version = "0.6", optional = true }
+gpui-kit = { version = "1.0.0", features = ["tree-sitter"] }
+gpui-devtools = { version = "0.8", optional = true }
 url = "2.5"
 async-channel = "2"
 serde.workspace = true
