@@ -7,6 +7,7 @@
 - Improved log viewer performance with incremental updates.
 - Added whole-word search to logs and JSON editors.
 - Folded long outbound and rule lists by default in the JSON preview.
+- Routed unmatched DNS queries through the configured remote DNS server when a proxy is available.
 
 ## v0.1.0
 

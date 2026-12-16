@@ -89,11 +89,16 @@ pub(super) fn dns_config(
     let keep_direct_version = remote_tag.as_ref().is_some_and(|tag| {
         tag == &default || Some(tag) == proxy.as_ref() || Some(tag) == bootstrap.as_ref()
     });
+    let final_server = match remote_tag.as_deref() {
+        Some(_) if use_remote && keep_direct_version => "viabox-remote-dns",
+        Some(tag) if use_remote => tag,
+        _ => &default,
+    };
 
     let domain_rules = if settings.enabled {
         crate::routing::dns_rules(profile, |address| {
             if use_remote && keep_direct_version && Some(address) == remote {
-                Some("viabox-remote-dns".into())
+                Some(final_server.to_owned())
             } else {
                 tag_for(address)
             }
@@ -116,14 +121,14 @@ pub(super) fn dns_config(
         values.push(server);
     }
 
-    if let Some((remote_tag, detour)) = remote_tag.zip(remote_detour)
+    if let Some((remote_tag, detour)) = remote_tag.as_ref().zip(remote_detour)
         && let Some(server) = values
             .iter_mut()
             .find(|server| server["tag"] == remote_tag.as_str())
     {
         if keep_direct_version {
             let mut server = server.clone();
-            server["tag"] = json!("viabox-remote-dns");
+            server["tag"] = json!(final_server);
             server["detour"] = json!(detour);
             values.push(server);
         } else {
@@ -148,7 +153,7 @@ pub(super) fn dns_config(
 
     rules.extend(domain_rules);
     let mut dns = json!({
-        "servers":values,"rules":rules,"final":default,"strategy":settings.strategy,
+        "servers":values,"rules":rules,"final":final_server,"strategy":settings.strategy,
         "disable_cache":!settings.cache,"reverse_mapping":settings.reverse_mapping
     });
 

@@ -275,6 +275,81 @@ fn tun_dns_uses_the_configured_direct_and_remote_resolvers() {
 }
 
 #[test]
+fn dns_fallback_follows_the_remote_server_without_changing_direct_dialing() {
+    let mut profile = presets();
+    let id = profile.allocate_id().unwrap();
+    profile.local_nodes.push(viabox_core::Node {
+        id,
+        name: "test".into(),
+        protocol: "SOCKS".into(),
+        server: "proxy.example".into(),
+        port: 1080,
+        credential: String::new(),
+        cipher: String::new(),
+        flow: String::new(),
+        tls: None,
+        transport: None,
+        source: None,
+        delay: None,
+    });
+    profile.fallback = Outbound::Node(id);
+    let config = profile.preview(".").unwrap().config;
+    assert_eq!(config["dns"]["final"], "dns-2");
+    assert_eq!(config["dns"]["servers"][1]["server"], "1.1.1.1");
+    assert_eq!(config["dns"]["servers"][1]["detour"], format!("node-{id}"));
+    assert_eq!(config["route"]["default_domain_resolver"], "dns-1");
+    assert_eq!(
+        config["dns"]["rules"][0],
+        json!({"clash_mode":"Direct","action":"route","server":"dns-1"})
+    );
+    assert_eq!(
+        config["dns"]["rules"][2],
+        json!({"rule_set":["geosite-cn"],"action":"route","server":"dns-1"})
+    );
+
+    profile.settings.dns.default_server = Some("119.29.29.29".into());
+    profile.settings.dns.servers.swap(0, 1);
+    let config = profile.preview(".").unwrap().config;
+    assert_eq!(config["dns"]["final"], "dns-1");
+    assert_eq!(config["dns"]["servers"][0]["server"], "1.1.1.1");
+    assert_eq!(config["route"]["default_domain_resolver"], "dns-2");
+    assert_eq!(config["dns"]["rules"][2]["server"], "dns-2");
+
+    profile.settings.dns.default_server = None;
+    let config = profile.preview(".").unwrap().config;
+    assert_eq!(config["route"]["default_domain_resolver"], "dns-1");
+    assert!(config["dns"]["servers"][0].get("detour").is_none());
+    assert_eq!(config["dns"]["final"], "viabox-remote-dns");
+    assert_eq!(config["dns"]["rules"][1]["server"], "viabox-remote-dns");
+    assert_eq!(config["dns"]["servers"][2]["tag"], "viabox-remote-dns");
+    assert_eq!(config["dns"]["servers"][2]["detour"], format!("node-{id}"));
+
+    profile.settings.dns.remote_server = None;
+    let config = profile.preview(".").unwrap().config;
+    assert_eq!(config["dns"]["final"], "dns-1");
+    assert_eq!(config["dns"]["servers"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn empty_or_disabled_dns_uses_the_local_resolver() {
+    let mut profile = Profile::default();
+    profile.settings.dns.servers.clear();
+    let config = profile.preview(".").unwrap().config;
+    assert_eq!(
+        config["dns"]["servers"],
+        json!([{"type":"local","tag":"dns-local"}])
+    );
+    assert_eq!(config["dns"]["final"], "dns-local");
+    assert_eq!(config["route"]["default_domain_resolver"], "dns-local");
+
+    let mut profile = presets();
+    profile.settings.dns.enabled = false;
+    let config = profile.preview(".").unwrap().config;
+    assert_eq!(config["dns"]["final"], "dns-local");
+    assert_eq!(config["dns"]["rules"], json!([]));
+}
+
+#[test]
 fn dns_rule_uses_the_selected_server_without_becoming_a_route_rule() {
     let mut profile = presets();
     profile.settings.dns.servers.push("223.5.5.5".into());
