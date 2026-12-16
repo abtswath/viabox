@@ -315,7 +315,16 @@ impl Profile {
             mixed["users"] = json!([{"username":settings.username,"password":settings.password}]);
         }
         let mut inbounds = vec![mixed];
-        let mut rules = Vec::new();
+        let mut rules = vec![json!({"action":"sniff"})];
+
+        if settings.dns.enabled {
+            rules.push(json!({
+                "type": "logical",
+                "mode": "or",
+                "rules": [{"port": [53]}, {"protocol": ["dns"]}],
+                "action": "hijack-dns"
+            }));
+        }
 
         if settings.tun_enabled {
             let tun = &settings.tun;
@@ -342,10 +351,6 @@ impl Profile {
             }
 
             inbounds.push(inbound);
-            rules.push(json!({"inbound":"tun","action":"sniff"}));
-            if settings.dns.enabled {
-                rules.push(json!({"inbound":"tun","protocol":"dns","action":"hijack-dns"}));
-            }
 
             match tun.icmp {
                 IcmpPolicy::Rules => {}

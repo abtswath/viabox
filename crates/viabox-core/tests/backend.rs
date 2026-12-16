@@ -248,7 +248,6 @@ fn tun_dns_uses_the_configured_direct_and_remote_resolvers() {
     profile.settings.dns.servers.swap(0, 1);
     profile.settings.dns.default_server = Some("119.29.29.29".into());
     profile.settings.tun_enabled = true;
-    profile.settings.udp = false;
     let config = profile.preview(".").unwrap().config;
     assert_eq!(config["route"]["auto_detect_interface"], true);
     assert_eq!(config["dns"]["final"], "dns-2");
@@ -262,16 +261,41 @@ fn tun_dns_uses_the_configured_direct_and_remote_resolvers() {
         json!({"rule_set":["geosite-cn"],"action":"route","server":"dns-2"})
     );
     assert!(config["dns"]["servers"][0].get("detour").is_none());
-    assert_eq!(config["route"]["rules"][1]["action"], "hijack-dns");
-    assert_eq!(
-        config["route"]["rules"][2],
-        json!({"network":"udp","action":"reject"})
-    );
 
     profile.settings.dns.default_server = Some(profile.settings.dns.servers[0].clone());
     let config = profile.preview(".").unwrap().config;
     assert_eq!(config["dns"]["final"], "dns-1");
     assert_eq!(config["route"]["default_domain_resolver"], "dns-1");
+}
+
+#[test]
+fn dns_interception_applies_to_all_inbounds_before_udp_rejection() {
+    for tun_enabled in [false, true] {
+        let mut profile = Profile::default();
+        profile.settings.tun_enabled = tun_enabled;
+        profile.settings.udp = false;
+        profile.settings.dns.enabled = true;
+
+        let config = profile.preview(".").unwrap().config;
+        let rules = config["route"]["rules"].as_array().unwrap();
+        assert_eq!(rules[0], json!({"action":"sniff"}));
+        assert_eq!(
+            rules[1],
+            json!({
+                "type": "logical",
+                "mode": "or",
+                "rules": [{"port": [53]}, {"protocol": ["dns"]}],
+                "action": "hijack-dns"
+            })
+        );
+        assert_eq!(rules[2], json!({"network":"udp","action":"reject"}));
+
+        profile.settings.dns.enabled = false;
+        let config = profile.preview(".").unwrap().config;
+        let rules = config["route"]["rules"].as_array().unwrap();
+        assert_eq!(rules[0], json!({"action":"sniff"}));
+        assert!(rules.iter().all(|rule| rule["action"] != "hijack-dns"));
+    }
 }
 
 #[test]
@@ -393,7 +417,7 @@ fn dns_rule_uses_the_selected_server_without_becoming_a_route_rule() {
     );
     assert_eq!(
         preview.config["route"]["rules"].as_array().unwrap().len(),
-        11
+        13
     );
     profile.settings.dns.servers.pop();
     assert!(profile.preview(".").is_err());
@@ -628,16 +652,16 @@ fn desktop_presets_are_added_once_and_match_nodes_from_every_source() {
     assert_eq!(fs::read(updated_path).unwrap(), updated_contents);
     drop(reopened_core);
     let routing = initial.config["route"]["rules"].as_array().unwrap();
-    assert_eq!(routing.len(), 11);
+    assert_eq!(routing.len(), 13);
     assert_eq!(
-        routing[2],
+        routing[4],
         json!({
             "action":"reject", "type":"logical", "mode":"and",
             "rules":[{"network":["udp"]}, {"port":[443]}]
         })
     );
     assert_eq!(
-        routing[3]["domain"],
+        routing[5]["domain"],
         json!([
             "api.ip.sb",
             "api-ipv4.ip.sb",
@@ -648,13 +672,13 @@ fn desktop_presets_are_added_once_and_match_nodes_from_every_source() {
         ])
     );
     assert_eq!(
-        routing[3]["outbound"],
+        routing[5]["outbound"],
         member_tag(GroupMember::Group(global.id))
     );
-    assert_eq!(routing[5]["ip_is_private"], true);
-    assert_eq!(routing[6]["rule_set"], json!(["geosite-private"]));
-    assert_eq!(routing[9]["rule_set"], json!(["geoip-cn"]));
-    assert_eq!(routing[10]["rule_set"], json!(["geosite-cn"]));
+    assert_eq!(routing[7]["ip_is_private"], true);
+    assert_eq!(routing[8]["rule_set"], json!(["geosite-private"]));
+    assert_eq!(routing[11]["rule_set"], json!(["geoip-cn"]));
+    assert_eq!(routing[12]["rule_set"], json!(["geosite-cn"]));
     assert_eq!(
         initial.config["route"]["final"],
         member_tag(GroupMember::Group(global.id))

@@ -8,6 +8,7 @@
 - Added whole-word search to logs and JSON editors.
 - Folded long outbound and rule lists by default in the JSON preview.
 - Routed unmatched DNS queries through the configured remote DNS server when a proxy is available.
+- Enabled protocol sniffing on all inbounds and intercepted DNS traffic by port 53 or protocol.
 
 ## v0.1.0
 
