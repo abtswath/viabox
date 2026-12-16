@@ -16,6 +16,7 @@ use gpui_kit::{
     px, relative,
 };
 use gpui_kit::{Entity, Render, Subscription};
+use std::fmt::Write;
 use viabox_core::Id;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -49,10 +50,9 @@ pub struct LogsPage {
     subscriptions: Vec<Subscription>,
     log_levels: [bool; 4],
     log_source: LogSource,
-    log_filter_changed: bool,
     follow: bool,
     jump_logs: bool,
-    log_bounds: Option<(Id, Id)>,
+    rendered: Vec<(Id, usize)>,
 }
 
 impl LogsPage {
@@ -63,10 +63,9 @@ impl LogsPage {
             editor: None,
             log_levels: [true; 4],
             log_source: LogSource::All,
-            log_filter_changed: false,
             follow: true,
             jump_logs: false,
-            log_bounds: None,
+            rendered: Vec::new(),
         }
     }
 }
@@ -98,37 +97,41 @@ impl Render for LogsPage {
             .logs
             .iter()
             .filter(|entry| levels[entry.level as usize] && source.matches(entry));
-        let bounds = entries.clone().next().map(|first| {
-            (
-                first.id,
-                entries.clone().next_back().map_or(first.id, |last| last.id),
-            )
-        });
-        let update = self.log_filter_changed || self.log_bounds != bounds;
-        if update || self.jump_logs {
+        let update = log_update(&mut self.rendered, entries);
+        if update.is_some() || self.jump_logs {
             let follow = self.follow;
             let jump = self.jump_logs;
-            let same_start = !self.log_filter_changed
-                && self
-                    .log_bounds
-                    .zip(bounds)
-                    .is_some_and(|(previous, next)| previous.0 == next.0);
-            let value = update.then(|| entries.map(line).collect::<Vec<_>>().join("\n"));
             editor.update(cx, |state, cx| {
                 let follow = follow && !state.search_session().is_active();
                 let scroll = state.scroll_y_f64();
-                if let Some(value) = value {
-                    let selection = same_start.then(|| state.selections());
-                    state.set_value(value, window, cx);
-                    if let Some(selection) = selection {
-                        state.set_selections(selection, cx);
+
+                match update {
+                    Some(LogUpdate::Reset(text)) => state.set_value(text, window, cx),
+                    Some(LogUpdate::Append { removed, text }) => {
+                        let mut selections = state.selections();
+                        if removed > 0 {
+                            state.set_selected_range(0..removed, cx);
+                            state.replace("", window, cx);
+                            for (range, _) in &mut selections {
+                                range.start = range.start.saturating_sub(removed);
+                                range.end = range.end.saturating_sub(removed);
+                            }
+                        }
+
+                        if !text.is_empty() {
+                            let end = state.text().len();
+                            state.set_selected_range(end..end, cx);
+                            state.insert(text, window, cx);
+                        }
+
+                        state.set_selections(selections, cx);
                     }
+                    None => {}
                 }
+
                 state.set_scroll_y_f64(if jump || follow { -1_000_000. } else { scroll }, cx);
             });
         }
-        self.log_bounds = bounds;
-        self.log_filter_changed = false;
         self.jump_logs = false;
 
         let theme = cx.theme();
@@ -164,7 +167,6 @@ impl Render for LogsPage {
                             .on_click(move |_, _, cx| {
                                 let _ = all_owner.update(cx, |view, cx| {
                                     view.log_levels.fill(!all_selected);
-                                    view.log_filter_changed = true;
                                     cx.notify();
                                 });
                             }),
@@ -178,7 +180,6 @@ impl Render for LogsPage {
                             .on_click(move |_, _, cx| {
                                 let _ = owner.update(cx, |view, cx| {
                                     view.log_levels[index] = !view.log_levels[index];
-                                    view.log_filter_changed = true;
                                     cx.notify();
                                 });
                             }),
@@ -207,7 +208,6 @@ impl Render for LogsPage {
                                 .on_click(move |_, _, cx| {
                                     let _ = owner.update(cx, |view, cx| {
                                         view.log_source = source;
-                                        view.log_filter_changed = true;
                                         cx.notify();
                                     });
                                 }),
@@ -291,13 +291,121 @@ impl Render for LogsPage {
     }
 }
 
-fn line(entry: &LogEntry) -> String {
-    let source = if entry.engine { "sing-box" } else { "via-box" };
-    format!(
-        "{}  {:5}  [{}]  {}",
-        entry.time,
-        entry.level.name().to_uppercase(),
-        source,
-        entry.text
-    )
+#[derive(Debug, PartialEq)]
+enum LogUpdate {
+    Reset(String),
+    Append { removed: usize, text: String },
+}
+
+fn log_update<'a>(
+    rendered: &mut Vec<(Id, usize)>,
+    entries: impl Iterator<Item = &'a LogEntry> + Clone,
+) -> Option<LogUpdate> {
+    // An engine reset can remove rows in the middle without changing either endpoint.
+    let first = entries.clone().next();
+    if first.is_none() && rendered.is_empty() {
+        return None;
+    }
+
+    let mut pending = entries.clone();
+    let start = first.and_then(|first| rendered.iter().position(|(id, _)| *id == first.id));
+    let overlap = start.filter(|start| {
+        rendered[*start..]
+            .iter()
+            .all(|(id, _)| pending.next().is_some_and(|entry| entry.id == *id))
+    });
+
+    let removed = if let Some(start) = overlap {
+        rendered.drain(..start).map(|(_, len)| len + 1).sum()
+    } else {
+        rendered.clear();
+        pending = entries;
+        0
+    };
+
+    let mut text = String::new();
+    for entry in pending {
+        if !rendered.is_empty() {
+            text.push('\n');
+        }
+
+        let start = text.len();
+        let source = if entry.engine { "sing-box" } else { "via-box" };
+        write!(
+            text,
+            "{}  {:5}  [{}]  {}",
+            entry.time,
+            entry.level.name().to_uppercase(),
+            source,
+            entry.text
+        )
+        .expect("writing to a string cannot fail");
+        rendered.push((entry.id, text.len() - start));
+    }
+
+    if overlap.is_none() {
+        return Some(LogUpdate::Reset(text));
+    }
+
+    (removed > 0 || !text.is_empty()).then_some(LogUpdate::Append { removed, text })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: Id, text: &str) -> LogEntry {
+        LogEntry {
+            id,
+            time: "12:30".into(),
+            engine: id == 2,
+            level: Level::Info,
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn log_updates_append_only_new_text_and_trim_evicted_bytes() {
+        let logs = [entry(1, "中文\nline"), entry(2, "second"), entry(3, "last")];
+        let mut rows = Vec::new();
+        assert_eq!(log_update(&mut rows, logs[..0].iter()), None);
+        let Some(LogUpdate::Reset(first)) = log_update(&mut rows, logs[..1].iter()) else {
+            panic!("expected initial text");
+        };
+
+        assert_eq!(
+            log_update(&mut rows, logs[..2].iter()),
+            Some(LogUpdate::Append {
+                removed: 0,
+                text: "\n12:30  INFO   [sing-box]  second".into()
+            })
+        );
+        assert_eq!(
+            log_update(&mut rows, logs[1..].iter()),
+            Some(LogUpdate::Append {
+                removed: first.len() + 1,
+                text: "\n12:30  INFO   [via-box]  last".into()
+            })
+        );
+        assert_eq!(log_update(&mut rows, logs[1..].iter()), None);
+    }
+
+    #[test]
+    fn log_updates_detect_removed_middle_rows_and_clear() {
+        let logs = [entry(1, "first"), entry(2, "second"), entry(3, "last")];
+        let mut rows = Vec::new();
+        log_update(&mut rows, logs.iter());
+        let filtered = logs.iter().filter(|entry| !entry.engine);
+        assert_eq!(
+            log_update(&mut rows, filtered),
+            Some(LogUpdate::Reset(
+                "12:30  INFO   [via-box]  first\n12:30  INFO   [via-box]  last".into()
+            ))
+        );
+        assert_eq!(
+            log_update(&mut rows, logs[..0].iter()),
+            Some(LogUpdate::Reset(String::new()))
+        );
+        assert!(rows.is_empty());
+    }
 }
