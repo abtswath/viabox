@@ -10,7 +10,8 @@ use gpui_kit::{
         ActiveTheme, TITLE_BAR_HEIGHT, Theme, ThemeMode,
         button::{ButtonVariants, Toggle, ToggleGroup},
         input::{
-            Editor, EditorState, Input, InputEvent, InputState, Position, Textarea, TextareaState,
+            Editor, EditorState, Input, InputEvent, InputState, Position, Rope, Textarea,
+            TextareaState,
         },
         setting::{SettingField, SettingGroup, SettingItem, SettingPage, Settings},
     },
@@ -68,6 +69,7 @@ impl Render for SettingsPage {
             let editor = cx.new(|cx| {
                 EditorState::new(window, cx)
                     .language("json")
+                    .searchable(true)
                     .default_value(initial)
             });
             self.subscriptions
@@ -77,7 +79,13 @@ impl Render for SettingsPage {
         };
         let preview = self
             .preview
-            .get_or_insert_with(|| cx.new(|cx| EditorState::new(window, cx).language("json")))
+            .get_or_insert_with(|| {
+                cx.new(|cx| {
+                    EditorState::new(window, cx)
+                        .language("json")
+                        .searchable(true)
+                })
+            })
             .clone();
         let output = if let Some(output) = &self.output {
             output.clone()
@@ -91,8 +99,9 @@ impl Render for SettingsPage {
         let state = model(cx).read(cx);
         let profile = state.profile.clone();
         let dir = state.core_dir.join("engine");
-        let text = draft.read(cx).value().to_string();
-        if !output.read(cx).matches(&profile, &text) {
+        let text = draft.read(cx).text();
+        if !output.read(cx).matches(&profile, text) {
+            let text = text.clone();
             output.update(cx, |out, cx| out.schedule(profile, dir, text, cx));
         }
         page()
@@ -110,10 +119,32 @@ fn extension_group(
         let current = output.read(cx);
         let overrides = current.overrides.clone();
         let issue = current.error.clone();
-        if preview.read(cx).value().as_ref() != current.text {
+        if preview.read(cx).text() != current.text.as_ref() {
             let value = current.text.clone();
-            preview.update(cx, |editor, cx| editor.set_value(value, window, cx));
+            let lines = current.fold_lines;
+            let previous = current.displayed_folds;
+            preview.update(cx, |editor, cx| {
+                let folds = lines
+                    .into_iter()
+                    .zip(previous)
+                    .filter_map(|(next, old)| {
+                        if let Some(old) = old
+                            && editor.display_map().is_fold_candidate(old)
+                            && !editor.display_map().is_folded_at(old)
+                        {
+                            return None;
+                        }
+
+                        next
+                    })
+                    .collect::<Vec<_>>();
+
+                editor.set_value(value, window, cx);
+                editor.set_initial_folded_lines(folds, cx);
+            });
+            output.update(cx, |out, _| out.displayed_folds = lines);
         }
+
         let format = draft.clone();
         let save = draft.clone();
         let group_padding = window.rem_size() * 2.;
@@ -230,6 +261,77 @@ fn extension_group(
 
 fn pretty(config: &Value) -> String {
     serde_json::to_string_pretty(config).expect("JSON values are serializable")
+}
+
+// Match only the three generated paths in serde_json's two-space pretty output.
+fn preview_fold_lines(text: &str) -> [Option<usize>; 3] {
+    const MIN_CONTENT_LINES: usize = 12;
+    let mut lines = [None; 3];
+    let mut section = None;
+    let mut array = None;
+
+    for (line, content) in text.lines().enumerate() {
+        if let Some((index, start, closing)) = array {
+            if content.trim_end_matches(',') == closing {
+                if line - start > MIN_CONTENT_LINES {
+                    lines[index] = Some(start);
+                }
+
+                array = None;
+            }
+
+            continue;
+        }
+
+        if content.starts_with("  \"") {
+            section = match content {
+                "  \"dns\": {" => Some(1),
+                "  \"route\": {" => Some(2),
+                _ => None,
+            };
+        }
+
+        if content == "  \"outbounds\": [" {
+            array = Some((0, line, "  ]"));
+        } else if content == "    \"rules\": ["
+            && let Some(index) = section
+        {
+            array = Some((index, line, "    ]"));
+        }
+    }
+
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn folds_only_long_arrays_at_the_expected_preview_paths() {
+        let long = vec![json!({"name": "a", "values": [1, 2]}); 4];
+        let value = json!({
+            "outbounds": long,
+            "dns": {"rules": long},
+            "route": {"rules": long},
+            "custom": {"rules": long},
+        });
+        let text = pretty(&value);
+        let lines: Vec<_> = text.lines().collect();
+        let [outbounds, dns, route] = preview_fold_lines(&text).map(Option::unwrap);
+        assert_eq!(lines[outbounds], "  \"outbounds\": [");
+        assert_eq!(lines[dns - 1], "  \"dns\": {");
+        assert_eq!(lines[route - 1], "  \"route\": {");
+
+        let short = json!({
+            "outbounds": [],
+            "dns": {"rules": [1]},
+            "route": {"other": {"rules": long}},
+            "custom": {"rules": long},
+        });
+        assert_eq!(preview_fold_lines(&pretty(&short)), [None; 3]);
+    }
 }
 
 fn parse(editor: &Entity<EditorState>, window: &mut Window, cx: &mut App) -> Option<Value> {
@@ -1216,26 +1318,29 @@ fn textarea_setting(
 pub(in crate::pages) struct Preview {
     request: u64,
     profile: Option<std::sync::Arc<viabox_core::Profile>>,
-    source: String,
+    source: Rope,
     base: Option<std::sync::Arc<Value>>,
-    pub(super) text: String,
+    text: SharedString,
+    fold_lines: [Option<usize>; 3],
+    displayed_folds: [Option<usize>; 3],
     pub(super) overrides: Vec<ConfigOverride>,
     pub(super) error: Option<String>,
     task: Option<Task<()>>,
 }
 
 impl Preview {
-    pub(super) fn matches(&self, p: &std::sync::Arc<viabox_core::Profile>, text: &str) -> bool {
+    fn matches(&self, p: &std::sync::Arc<viabox_core::Profile>, text: &Rope) -> bool {
         self.profile
             .as_ref()
             .is_some_and(|v| std::sync::Arc::ptr_eq(v, p))
-            && self.source == text
+            && &self.source == text
     }
-    pub(super) fn schedule(
+
+    fn schedule(
         &mut self,
         p: std::sync::Arc<viabox_core::Profile>,
         dir: std::path::PathBuf,
-        text: String,
+        text: Rope,
         cx: &mut Context<Self>,
     ) {
         if !self
@@ -1255,7 +1360,8 @@ impl Preview {
             executor.timer(std::time::Duration::from_millis(250)).await;
             let result = executor
                 .spawn(async move {
-                    let ext = serde_json::from_str::<Value>(&text).map_err(|e| e.to_string())?;
+                    let ext = serde_json::from_str::<Value>(&text.to_string())
+                        .map_err(|e| e.to_string())?;
                     if !ext.is_object() {
                         return Err(viabox_core::ConfigError::JsonObject.to_string());
                     }
@@ -1266,7 +1372,9 @@ impl Preview {
                         }
                     };
                     let (value, overrides) = merge_config((*base).clone(), &ext);
-                    Ok((base, pretty(&value), overrides))
+                    let text = pretty(&value);
+                    let folds = preview_fold_lines(&text);
+                    Ok((base, text, folds, overrides))
                 })
                 .await;
             let _ = this.update(cx, |out, cx| {
@@ -1274,9 +1382,10 @@ impl Preview {
                     return;
                 }
                 match result {
-                    Ok((base, value, overrides)) => {
+                    Ok((base, value, folds, overrides)) => {
                         out.base = Some(base);
-                        out.text = value;
+                        out.text = value.into();
+                        out.fold_lines = folds;
                         out.overrides = overrides;
                         out.error = None;
                     }
