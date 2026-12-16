@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.0
+
+- Upgraded to GPUI Kit 1.0 and the official GPUI runtime.
+- Added inline validation messages for form fields.
+- Improved log viewer performance with incremental updates.
+- Added whole-word search to logs and JSON editors.
+- Folded long outbound and rule lists by default in the JSON preview.
+
 ## v0.1.0
 
 - Dashboard with real-time traffic, recent connections and engine status.
