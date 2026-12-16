@@ -61,6 +61,11 @@ cargo test --workspace --locked
 - Do not fix unrelated pre-existing failures as part of verification.
 - Run `cargo clean` or generate local installers only when explicitly requested.
 
+## Git commits
+
+- Keep commits atomic. Each commit should cover one logical change and its related tests or documentation. Split independent changes into separate commits.
+- Write commit subjects in the form `type: message`, for example `fix: authenticate package downloads`.
+
 ## Packaging and releases
 
 - Keep Windows packaging in PowerShell and Linux packaging in Bash.
