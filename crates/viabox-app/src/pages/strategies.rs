@@ -26,8 +26,8 @@ use super::{
 use crate::{
     state::{NodeTestState, Outbound, ProfileState, model, try_change},
     ui::{
-        Field, SortDirection, Value, action, cell, column, confirm_action, edit_dialog, header,
-        page, panel, pill, row, sort_delays, sort_header,
+        Field, FormError, SortDirection, Value, action, cell, column, confirm_action, edit_dialog,
+        header, page, panel, pill, row, sort_delays, sort_header,
     },
 };
 
@@ -585,7 +585,7 @@ fn group_from_fields(
     sources: &[Id],
     nodes: &[Id],
     groups: &[Id],
-) -> Result<Group, String> {
+) -> Result<Group, FormError> {
     let mut group = Group {
         id: 0,
         name: fields[0].text().into(),
@@ -602,12 +602,15 @@ fn group_from_fields(
     match fields[MEMBER_SOURCE_FIELD].choice() {
         REGEX => {
             let compile = |value: &str| (!value.is_empty()).then(|| Regex::new(value)).transpose();
-            group.name_pattern = compile(fields[3].text()).map_err(|_| tr("strategies.regex"))?;
-            group.exclude_pattern =
-                compile(fields[8].text()).map_err(|_| tr("strategies.exclude_invalid"))?;
+            group.name_pattern = compile(fields[3].text())
+                .map_err(|_| FormError::field(3, tr("strategies.regex")))?;
+            group.exclude_pattern = compile(fields[8].text())
+                .map_err(|_| FormError::field(8, tr("strategies.exclude_invalid")))?;
+
             if group.name_pattern.is_none() && group.exclude_pattern.is_none() {
-                return Err(tr("strategies.pattern_required").into());
+                return Err(FormError::field(3, tr("strategies.pattern_required")));
             }
+
             group.all_sources = true;
         }
         SOURCES => {
@@ -768,7 +771,7 @@ fn group_form(
             let group =
                 match group_from_fields(fields, &source_preview, &node_preview, &group_preview) {
                     Ok(group) => group,
-                    Err(error) => return error,
+                    Err(error) => return error.message,
                 };
             let count = group.members(&state.nodes).len();
             if fields[MEMBER_SOURCE_FIELD].choice() == GROUPS {
@@ -786,9 +789,25 @@ fn group_form(
                 && group.nodes.is_empty()
                 && group.groups.is_empty()
             {
-                return Err(tr("strategies.source_required").into());
+                let index = match fields[MEMBER_SOURCE_FIELD].choice() {
+                    SOURCES => 4,
+                    NODES => 5,
+                    GROUPS => 6,
+                    _ => unreachable!("regex groups always use all sources"),
+                };
+                return Err(FormError::field(index, tr("strategies.source_required")));
             }
-            let id = try_change(cx, |model| model.save_group(id, group))?;
+
+            let id = try_change(cx, |model| model.save_group(id, group)).map_err(|error| {
+                use viabox_core::EditError;
+                match error {
+                    EditError::Key("session.name_required" | "session.duplicate") => {
+                        FormError::field(0, crate::error::edit_message(error))
+                    }
+                    EditError::Cycle(_) => FormError::field(6, crate::error::edit_message(error)),
+                    _ => FormError::submit(crate::error::edit_message(error)),
+                }
+            })?;
             select_group(&owner, id, cx);
             Ok(())
         },
@@ -897,6 +916,16 @@ mod tests {
 
         fields[MEMBER_SOURCE_FIELD] = Value::Choice(REGEX);
         fields[3] = Value::Text("[".into());
-        assert!(group_from_fields(&fields, &[12], &[101], &[21]).is_err());
+        let error = group_from_fields(&fields, &[12], &[101], &[21])
+            .err()
+            .expect("invalid pattern");
+        assert_eq!(error.field, Some(3));
+
+        fields[3] = Value::Text(String::new());
+        fields[8] = Value::Text("[".into());
+        let error = group_from_fields(&fields, &[12], &[101], &[21])
+            .err()
+            .expect("invalid exclusion");
+        assert_eq!(error.field, Some(8));
     }
 }

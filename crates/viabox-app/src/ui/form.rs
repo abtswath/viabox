@@ -1,4 +1,8 @@
 use super::*;
+use gpui_kit::{
+    Subscription,
+    component::{combobox::ComboboxEvent, input::InputEvent, select::SelectEvent},
+};
 
 pub enum Field {
     Text(&'static str, String),
@@ -115,6 +119,30 @@ struct EditForm {
     controls: Vec<Control>,
     visibility: Vec<Option<(usize, Vec<usize>)>>,
     preview: Option<FormPreview>,
+    error: Option<FormError>,
+    _subscriptions: Vec<Subscription>,
+}
+
+#[derive(Debug)]
+pub struct FormError {
+    pub field: Option<usize>,
+    pub message: String,
+}
+
+impl FormError {
+    pub fn field(index: usize, message: impl Into<String>) -> Self {
+        Self {
+            field: Some(index),
+            message: message.into(),
+        }
+    }
+
+    pub fn submit(message: String) -> Self {
+        Self {
+            field: None,
+            message,
+        }
+    }
 }
 
 pub enum Value {
@@ -157,6 +185,11 @@ impl Value {
 }
 
 impl EditForm {
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.error = None;
+        cx.notify();
+    }
+
     fn values(&self, cx: &App) -> Vec<Value> {
         self.controls
             .iter()
@@ -179,9 +212,12 @@ impl EditForm {
 
 impl Render for EditForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let form =
-            Form::vertical().children(self.controls.iter().zip(&self.visibility).filter_map(
-                |(control, visible_when)| {
+        let form = Form::vertical().children(
+            self.controls
+                .iter()
+                .zip(&self.visibility)
+                .enumerate()
+                .filter_map(|(index, (control, visible_when))| {
                     if let Some((choice, selected)) = visible_when
                         && let Control::Choice(_, controller) = &self.controls[*choice]
                         && !controller
@@ -214,20 +250,28 @@ impl Render for EditForm {
                                 .into_any_element(),
                         ),
                     };
-                    Some(FormField::new().label(label.to_owned()).child(input))
-                },
-            ));
+                    let mut field = FormField::new().label(label.to_owned()).child(input);
+                    if let Some(error) = &self.error
+                        && error.field == Some(index)
+                    {
+                        field = field.error(error.message.clone());
+                    }
 
-        v_flex()
-            .gap_3()
-            .p_2()
-            .child(form)
-            .children(self.preview.as_ref().map(|preview| {
-                GroupBox::new()
-                    .id("selection-preview")
-                    .outline()
-                    .child(subtle(preview(&self.values(cx), cx), cx))
-            }))
+                    Some(field)
+                }),
+        );
+
+        v_flex().gap_3().p_2().child(form).children(
+            self.preview
+                .as_ref()
+                .filter(|_| self.error.is_none())
+                .map(|preview| {
+                    GroupBox::new()
+                        .id("selection-preview")
+                        .outline()
+                        .child(subtle(preview(&self.values(cx), cx), cx))
+                }),
+        )
     }
 }
 
@@ -295,7 +339,7 @@ pub fn edit_dialog(
     preview: Option<FormPreview>,
     window: &mut Window,
     cx: &mut App,
-    save: impl Fn(&[Value], &mut App) -> Result<(), String> + 'static,
+    save: impl Fn(&[Value], &mut App) -> Result<(), FormError> + 'static,
 ) {
     edit_dialog_with_submit(title, fields, preview, window, cx, move |values, cx| {
         save(values, cx)?;
@@ -303,7 +347,7 @@ pub fn edit_dialog(
     });
 }
 
-type FormSubmission = Result<Option<Task<crate::backend::Result<()>>>, String>;
+type FormSubmission = Result<Option<Task<crate::backend::Result<()>>>, FormError>;
 
 pub fn edit_dialog_with_submit(
     title: &'static str,
@@ -391,27 +435,40 @@ pub fn edit_dialog_with_submit(
         _ => None,
     });
     let handle = cx.new(|cx: &mut Context<EditForm>| {
-        for control in &controls {
-            match control {
-                Control::Text(_, input) if preview.is_some() => {
-                    cx.observe(input, |_, _, cx| cx.notify()).detach()
-                }
-                Control::File(_, path) => cx.observe(path, |_, _, cx| cx.notify()).detach(),
-                Control::Choice(_, select)
-                    if preview.is_some() || visibility.iter().any(Option::is_some) =>
-                {
-                    cx.observe(select, |_, _, cx| cx.notify()).detach()
-                }
-                Control::Multiple(_, select) if preview.is_some() => {
-                    cx.observe(select, |_, _, cx| cx.notify()).detach()
-                }
-                _ => {}
-            }
-        }
+        let subscriptions = controls
+            .iter()
+            .map(|control| match control {
+                Control::Text(_, input) => cx.subscribe(input, |form, _, event, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && (form.error.is_some() || form.preview.is_some())
+                    {
+                        form.changed(cx);
+                    }
+                }),
+                Control::RequestHeaders(input) => cx.subscribe(input, |form, _, event, cx| {
+                    if matches!(event, InputEvent::Change) && form.error.is_some() {
+                        form.changed(cx);
+                    }
+                }),
+                Control::File(_, path) => cx.observe(path, |form, _, cx| form.changed(cx)),
+                Control::Choice(_, select) => cx
+                    .subscribe(select, |form, _, SelectEvent::Confirm(_), cx| {
+                        form.changed(cx)
+                    }),
+                Control::Multiple(_, select) => cx.subscribe(select, |form, _, event, cx| {
+                    if matches!(event, ComboboxEvent::Change(_)) {
+                        form.changed(cx);
+                    }
+                }),
+            })
+            .collect();
+
         EditForm {
             controls,
             visibility,
             preview,
+            error: None,
+            _subscriptions: subscriptions,
         }
     });
     let once = Cell::new(true);
@@ -441,7 +498,23 @@ pub fn edit_dialog_with_submit(
             };
             match submit(&values, cx) {
                 Err(error) => {
-                    toast(window, cx, Err(error));
+                    if let Some(index) = error.field {
+                        read.update(cx, |form, cx| {
+                            match &form.controls[index] {
+                                Control::Text(_, input) => input.focus_handle(cx).focus(window, cx),
+                                Control::RequestHeaders(input) => {
+                                    input.focus_handle(cx).focus(window, cx)
+                                }
+                                _ => {}
+                            }
+
+                            form.error = Some(error);
+                            cx.notify();
+                        });
+                    } else {
+                        toast(window, cx, Err(error.message));
+                    }
+
                     false
                 }
                 Ok(None) => true,

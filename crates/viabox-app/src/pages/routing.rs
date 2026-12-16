@@ -7,9 +7,9 @@ use crate::{
         model, try_change,
     },
     ui::{
-        ChoiceState, DragPreview, EDIT_DIALOG_WIDTH, Field, action, cell, choice_state, column,
-        combobox_check, confirm_action, detail_field, edit_dialog_with_submit, empty, header,
-        header_filter, page, panel, pill, reorder, row, tabs, toast,
+        ChoiceState, DragPreview, EDIT_DIALOG_WIDTH, Field, FormError, action, cell, choice_state,
+        column, combobox_check, confirm_action, detail_field, edit_dialog_with_submit, empty,
+        header, header_filter, page, panel, pill, reorder, row, tabs, toast,
     },
 };
 use gpui_kit::{
@@ -20,13 +20,14 @@ use gpui_kit::{
     component::{
         ActiveTheme, Icon, IndexPath, Theme, WindowExt,
         button::{Button, ButtonVariants},
-        combobox::{Combobox, ComboboxState},
+        combobox::{Combobox, ComboboxEvent, ComboboxState},
         dialog::DialogFooter,
+        form::Field as FormField,
         h_flex,
-        input::{Input, InputState, Textarea, TextareaState},
+        input::{Input, InputEvent, InputState, Textarea, TextareaState},
         menu::{ContextMenuExt, PopupMenu, PopupMenuItem},
         scroll::ScrollableElement,
-        select::{SearchableVec, Select},
+        select::{SearchableVec, Select, SelectEvent},
         switch::Switch,
         v_flex,
     },
@@ -615,6 +616,7 @@ struct ConditionFields {
     kind: Entity<ChoiceState>,
     text: Entity<TextareaState>,
     sets: Entity<ComboboxState<SearchableVec<String>>>,
+    _subscriptions: [Subscription; 3],
 }
 
 impl ConditionFields {
@@ -622,7 +624,7 @@ impl ConditionFields {
         original: Option<&RuleCondition>,
         names: &[String],
         window: &mut Window,
-        cx: &mut App,
+        cx: &mut Context<RuleForm>,
     ) -> Self {
         let selected = original
             .and_then(|condition| kinds().iter().position(|(_, kind)| *kind == condition.kind))
@@ -640,23 +642,44 @@ impl ConditionFields {
         } else {
             patterns.join("\n")
         };
+        let kind = choice_state(
+            kinds().map(|(label, _)| label.to_owned()).to_vec(),
+            selected,
+            window,
+            cx,
+        );
+        let text = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(tr("routing.one_per_line"))
+                .default_value(text)
+        });
+        let sets = cx.new(|cx| {
+            ComboboxState::new(SearchableVec::new(names.to_vec()), selection, window, cx)
+                .multiple(true)
+                .searchable(true)
+        });
+        let subscriptions = [
+            cx.subscribe(&kind, |form, _, SelectEvent::Confirm(_), cx| {
+                form.error = None;
+                cx.notify();
+            }),
+            cx.subscribe(&text, |form, _, event, cx| {
+                if matches!(event, InputEvent::Change) && form.error.take().is_some() {
+                    cx.notify();
+                }
+            }),
+            cx.subscribe(&sets, |form, _, event, cx| {
+                if matches!(event, ComboboxEvent::Change(_)) && form.error.take().is_some() {
+                    cx.notify();
+                }
+            }),
+        ];
+
         Self {
-            kind: choice_state(
-                kinds().map(|(label, _)| label.to_owned()).to_vec(),
-                selected,
-                window,
-                cx,
-            ),
-            text: cx.new(|cx| {
-                TextareaState::new(window, cx)
-                    .placeholder(tr("routing.one_per_line"))
-                    .default_value(text)
-            }),
-            sets: cx.new(|cx| {
-                ComboboxState::new(SearchableVec::new(names.to_vec()), selection, window, cx)
-                    .multiple(true)
-                    .searchable(true)
-            }),
+            kind,
+            text,
+            sets,
+            _subscriptions: subscriptions,
         }
     }
 
@@ -693,6 +716,24 @@ struct RuleForm {
     next_condition: usize,
     set_names: Vec<String>,
     target: Entity<ChoiceState>,
+    error: Option<FormError>,
+    _name_subscription: Subscription,
+}
+
+impl RuleForm {
+    fn field(&self, index: usize, input: impl IntoElement) -> FormField {
+        let field = FormField::new()
+            .label_indent(false)
+            .flex_none()
+            .child(input);
+        if let Some(error) = &self.error
+            && error.field == Some(index)
+        {
+            return field.error(error.message.clone());
+        }
+
+        field
+    }
 }
 
 impl Render for RuleForm {
@@ -705,7 +746,7 @@ impl Render for RuleForm {
             .gap_3()
             .child(detail_field(
                 tr("routing.name"),
-                Input::new(&self.name).w_full(),
+                self.field(0, Input::new(&self.name).w_full()),
                 theme,
             ))
             .children(multiple.then(|| {
@@ -715,61 +756,66 @@ impl Render for RuleForm {
                     theme,
                 )
             }))
-            .children(self.conditions.iter().map(|(key, condition)| {
-                let key = *key;
-                let values = match condition.kind(cx) {
-                    "rule_set" => Some(
-                        Combobox::new(&condition.sets)
-                            .check_icon(combobox_check())
-                            .placeholder(tr("routing.choose_set"))
-                            .w_full()
-                            .into_any_element(),
-                    ),
-                    "ip_is_private" => None,
-                    _ => Some(
-                        Textarea::new(&condition.text)
-                            .w_full()
-                            .h(px(128.))
-                            .into_any_element(),
-                    ),
-                };
-                v_flex()
-                    .id(("rule-condition", key))
-                    .gap_2()
-                    .p_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(theme.border)
-                    .child(
-                        h_flex()
+            .children(
+                self.conditions
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (key, condition))| {
+                        let key = *key;
+                        let values = match condition.kind(cx) {
+                            "rule_set" => Some(
+                                Combobox::new(&condition.sets)
+                                    .check_icon(combobox_check())
+                                    .placeholder(tr("routing.choose_set"))
+                                    .w_full()
+                                    .into_any_element(),
+                            ),
+                            "ip_is_private" => None,
+                            _ => Some(
+                                Textarea::new(&condition.text)
+                                    .w_full()
+                                    .h(px(128.))
+                                    .into_any_element(),
+                            ),
+                        };
+                        v_flex()
+                            .id(("rule-condition", key))
                             .gap_2()
-                            .child(Select::new(&condition.kind).flex_1())
-                            .children(multiple.then(|| {
-                                crate::ui::icon_button(
-                                    "remove-condition",
-                                    IconName::Trash,
-                                    tr("routing.remove_condition"),
-                                    theme.muted_foreground,
-                                )
-                                .on_click(cx.listener(
-                                    move |form, _, _, cx| {
-                                        if form.conditions.len() > 1 {
-                                            form.conditions.retain(|(id, _)| *id != key);
-                                            cx.notify();
-                                        }
-                                    },
-                                ))
-                            })),
-                    )
-                    .children(values)
-            }))
+                            .p_2()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(theme.border)
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .child(Select::new(&condition.kind).flex_1())
+                                    .children(multiple.then(|| {
+                                        crate::ui::icon_button(
+                                            "remove-condition",
+                                            IconName::Trash,
+                                            tr("routing.remove_condition"),
+                                            theme.muted_foreground,
+                                        )
+                                        .on_click(
+                                            cx.listener(move |form, _, _, cx| {
+                                                if form.conditions.len() > 1 {
+                                                    form.conditions.retain(|(id, _)| *id != key);
+                                                    form.error = None;
+                                                    cx.notify();
+                                                }
+                                            }),
+                                        )
+                                    })),
+                            )
+                            .children(values.map(|input| self.field(index + 1, input)))
+                    }),
+            )
             .child(
                 Button::new("add-condition")
                     .icon(IconName::Plus)
                     .label(tr("routing.add_condition"))
                     .on_click(cx.listener(|form, _, window, cx| {
                         let fields = ConditionFields::new(None, &form.set_names, window, cx);
-                        cx.observe(&fields.kind, |_, _, cx| cx.notify()).detach();
                         form.conditions.push((form.next_condition, fields));
                         form.next_condition += 1;
                         cx.notify();
@@ -825,24 +871,27 @@ fn rule_form(id: Option<Id>, window: &mut Window, cx: &mut App) {
         cx,
     );
     let target = choice_state(target_labels, target_index, window, cx);
-    let conditions = if let Some(rule) = &original {
-        rule.conditions
-            .iter()
-            .enumerate()
-            .map(|(index, condition)| {
-                (
-                    index,
-                    ConditionFields::new(Some(condition), &set_names, window, cx),
-                )
-            })
-            .collect()
-    } else {
-        vec![(0, ConditionFields::new(None, &set_names, window, cx))]
-    };
     let form = cx.new(|cx: &mut Context<RuleForm>| {
-        for (_, condition) in &conditions {
-            cx.observe(&condition.kind, |_, _, cx| cx.notify()).detach();
-        }
+        let conditions = if let Some(rule) = &original {
+            rule.conditions
+                .iter()
+                .enumerate()
+                .map(|(index, condition)| {
+                    (
+                        index,
+                        ConditionFields::new(Some(condition), &set_names, window, cx),
+                    )
+                })
+                .collect()
+        } else {
+            vec![(0, ConditionFields::new(None, &set_names, window, cx))]
+        };
+        let name_subscription = cx.subscribe(&name, |form, _, event, cx| {
+            if matches!(event, InputEvent::Change) && form.error.take().is_some() {
+                cx.notify();
+            }
+        });
+
         RuleForm {
             name,
             mode,
@@ -850,6 +899,8 @@ fn rule_form(id: Option<Id>, window: &mut Window, cx: &mut App) {
             conditions,
             set_names,
             target,
+            error: None,
+            _name_subscription: name_subscription,
         }
     });
 
@@ -874,9 +925,20 @@ fn rule_form(id: Option<Id>, window: &mut Window, cx: &mut App) {
             let result = try_change(cx, |model| {
                 save_rule(model, id, name, mode, conditions, action)
             });
-            let saved = result.is_ok();
-            toast(window, cx, result);
-            saved
+            match result {
+                Ok(()) => true,
+                Err(error) if error.field.is_some() => {
+                    form_state.update(cx, |form, cx| {
+                        form.error = Some(error);
+                        cx.notify();
+                    });
+                    false
+                }
+                Err(error) => {
+                    toast(window, cx, Err(error.message));
+                    false
+                }
+            }
         });
         let save_on_enter = save.clone();
         dialog
@@ -916,10 +978,19 @@ fn save_rule(
     mode: RuleMode,
     conditions: Vec<RuleCondition>,
     action: RuleAction,
-) -> Result<(), String> {
-    viabox_core::save_rule(model, id, name, mode, conditions, action)
-        .map_err(crate::error::edit_message)
+) -> Result<(), FormError> {
+    use viabox_core::EditError;
+    viabox_core::save_rule(model, id, name, mode, conditions, action).map_err(|error| match error {
+        EditError::Key("routing.name_required") => {
+            FormError::field(0, crate::error::edit_message(error))
+        }
+        EditError::Condition(index, cause) => {
+            FormError::field(index, crate::error::edit_message(*cause))
+        }
+        _ => FormError::submit(crate::error::edit_message(error)),
+    })
 }
+
 fn rule_action_badge(rule: &Rule, state: &ProfileState, theme: &Theme) -> impl IntoElement {
     if let Some(server) = &rule.dns_server {
         pill(format!("DNS · {server}"), Some(IconName::Globe), theme.blue).into_any_element()
@@ -1011,12 +1082,13 @@ fn ruleset_form(id: Option<Id>, window: &mut Window, cx: &mut App) {
 fn ruleset_from_fields(
     id: Option<Id>,
     fields: &[crate::ui::Value],
-) -> Result<viabox_core::RuleSet, String> {
+) -> Result<viabox_core::RuleSet, FormError> {
     let (location, update_interval_minutes) = if fields[1].choice() == 1 {
         let path = fields[3].text();
         if path.is_empty() {
-            return Err(tr("routing.choose_set_file").into());
+            return Err(FormError::field(3, tr("routing.choose_set_file")));
         }
+
         (Location::File(path.into()), 0)
     } else {
         let location = fields[2].text();
@@ -1026,20 +1098,23 @@ fn ruleset_from_fields(
                 && url.username().is_empty()
                 && url.password().is_none()
         }) {
-            return Err(tr("routing.url_required").into());
+            return Err(FormError::field(2, tr("routing.url_required")));
         }
+
         let interval = fields[4].text();
         let minutes = if interval.is_empty() {
             0
         } else {
             interval
                 .parse::<u32>()
-                .map_err(|_| tr("routing.interval_invalid"))?
+                .map_err(|_| FormError::field(4, tr("routing.interval_invalid")))?
         };
         (Location::Url(location.into()), minutes)
     };
     let headers = if matches!(location, Location::Url(_)) {
-        fields[5].request_headers()?
+        fields[5]
+            .request_headers()
+            .map_err(|error| FormError::field(5, error))?
     } else {
         Default::default()
     };
@@ -1099,11 +1174,63 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn ruleset_validation_targets_the_visible_field() {
+        use crate::ui::Value::{Choice, File, Text};
+
+        let mut fields = [
+            Text(String::new()),
+            Choice(0),
+            Text("invalid".into()),
+            File(String::new()),
+            Text("-1".into()),
+            Text("broken header".into()),
+        ];
+        let invalid_field = |fields: &[crate::ui::Value]| {
+            ruleset_from_fields(None, fields)
+                .err()
+                .expect("invalid rule set")
+                .field
+        };
+        assert_eq!(invalid_field(&fields), Some(2));
+
+        fields[2] = Text("https://example.org/rules.srs".into());
+        assert_eq!(invalid_field(&fields), Some(4));
+
+        fields[4] = Text("60".into());
+        assert_eq!(invalid_field(&fields), Some(5));
+
+        fields[1] = Choice(1);
+        assert_eq!(invalid_field(&fields), Some(3));
+
+        fields[3] = File("rules.srs".into());
+        assert!(ruleset_from_fields(None, &fields).is_ok());
+    }
+
     fn condition(kind: &str, patterns: Vec<String>) -> RuleCondition {
         RuleCondition {
             kind: kind.into(),
             patterns,
         }
+    }
+
+    #[test]
+    fn rule_validation_identifies_the_invalid_condition_after_the_name() {
+        let mut model = ProfileState::fixture();
+        let error = save_rule(
+            &mut model,
+            None,
+            "test".into(),
+            RuleMode::All,
+            vec![
+                condition("domain", vec!["example.org".into()]),
+                condition("domain_regex", vec!["[".into()]),
+            ],
+            RuleAction::Route(Outbound::Direct),
+        )
+        .unwrap_err();
+
+        assert_eq!(error.field, Some(2));
     }
 
     #[test]

@@ -30,7 +30,7 @@ use super::member_traffic::MemberUsage;
 use crate::{
     state::{NodeTestState, bytes, change, model, try_change},
     ui::{
-        DragPreview, Field, SortDirection, Value, action, cell, column, confirm_action,
+        DragPreview, Field, FormError, SortDirection, Value, action, cell, column, confirm_action,
         edit_dialog, empty, header, page, pill, row, sort_delays, sort_header, toast,
     },
 };
@@ -563,14 +563,15 @@ pub(super) fn delay_badge(delay: Option<u32>, running: bool, theme: &Theme) -> i
     };
     pill(label, None, color)
 }
+
 fn node_options(
     fields: &[Value],
     protocol: &str,
-) -> Result<(Option<NodeTls>, Option<NodeTransport>), String> {
+) -> Result<(Option<NodeTls>, Option<NodeTransport>), FormError> {
     let tls_mode = fields[TLS_MODE].choice();
     let reality = if tls_mode == REALITY {
         if fields[9].text().is_empty() {
-            return Err(tr("nodes.reality_required").into());
+            return Err(FormError::field(9, tr("nodes.reality_required")));
         }
         Some(NodeReality {
             public_key: fields[9].text().into(),
@@ -580,7 +581,7 @@ fn node_options(
         None
     };
     if tls_mode != 0 && matches!(protocol, "Shadowsocks" | "SOCKS") {
-        return Err(tr("nodes.unsupported_tls").into());
+        return Err(FormError::field(TLS_MODE, tr("nodes.unsupported_tls")));
     }
     let tls = (tls_mode != 0).then(|| NodeTls {
         server_name: fields[7].text().into(),
@@ -594,13 +595,16 @@ fn node_options(
     });
     let transport_mode = fields[TRANSPORT_MODE].choice();
     if transport_mode != 0 && !matches!(protocol, "VMess" | "VLESS" | "Trojan") {
-        return Err(tr("nodes.unsupported_transport").into());
+        return Err(FormError::field(
+            TRANSPORT_MODE,
+            tr("nodes.unsupported_transport"),
+        ));
     }
     let transport = match transport_mode {
         WEBSOCKET => {
             let path = fields[13].text();
             if !path.is_empty() && !path.starts_with('/') {
-                return Err(tr("nodes.websocket_invalid").into());
+                return Err(FormError::field(13, tr("nodes.websocket_invalid")));
             }
             Some(NodeTransport::WebSocket {
                 path: if path.is_empty() {
@@ -762,21 +766,26 @@ pub(super) fn node_form(id: Option<Id>, window: &mut Window, cx: &mut App) {
             let protocol = protocols[fields[1].choice()];
             let credential = fields[4].text();
             let cipher = fields[5].text();
+
             if name.is_empty() || server.is_empty() {
-                return Err(tr("nodes.required").into());
+                let index = if name.is_empty() { 0 } else { 2 };
+                return Err(FormError::field(index, tr("nodes.required")));
             }
+
             if credential.is_empty() && !matches!(protocol, "SOCKS" | "HTTP") {
-                return Err(tr("nodes.password_required").into());
+                return Err(FormError::field(4, tr("nodes.password_required")));
             }
+
             if protocol == "Shadowsocks" && cipher.is_empty() {
-                return Err(tr("nodes.cipher_required").into());
+                return Err(FormError::field(5, tr("nodes.cipher_required")));
             }
+
             let port = fields[3]
                 .text()
                 .parse::<u16>()
                 .ok()
                 .filter(|port| *port > 0)
-                .ok_or(tr("nodes.invalid_port"))?;
+                .ok_or_else(|| FormError::field(3, tr("nodes.invalid_port")))?;
             let (tls, transport) = node_options(fields, protocol)?;
             try_change(cx, |model| {
                 let existing = id
@@ -810,6 +819,7 @@ pub(super) fn node_form(id: Option<Id>, window: &mut Window, cx: &mut App) {
                 model.put_node(node)?;
                 Ok(())
             })
+            .map_err(FormError::submit)
         },
     );
 }

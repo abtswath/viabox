@@ -128,12 +128,6 @@ impl ProfileState {
         }
     }
 
-    pub fn save_group(&mut self, id: Option<Id>, group: Group) -> Result<Id, String> {
-        Arc::make_mut(&mut self.profile)
-            .save_group(id, group)
-            .map_err(crate::error::edit_message)
-    }
-
     pub fn delete_group(&mut self, id: Id) -> Result<(), String> {
         Arc::make_mut(&mut self.profile)
             .delete_group(id)

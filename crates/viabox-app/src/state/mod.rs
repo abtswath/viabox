@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, LazyLock},
 };
 use viabox_core::{
-    self as core, ConnectionView, Group, GroupMember, Id, Node, NodeTest, Profile, Traffic,
+    self as core, ConnectionView, GroupMember, Id, Node, NodeTest, Profile, Traffic,
     sing_box::{Log, LogLevel, OutboundList, Status},
     stats::Counters as Totals,
 };
@@ -323,7 +323,7 @@ impl ProfileState {
         }
 
         for (id, nodes, groups) in [(21, vec![101, 102, 103], vec![]), (22, vec![104], vec![21])] {
-            profile.groups.push(Group {
+            profile.groups.push(core::Group {
                 id,
                 name: id.to_string(),
                 icon: core::GroupIcon::Auto,

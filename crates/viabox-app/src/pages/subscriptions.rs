@@ -17,8 +17,8 @@ use super::nodes::node_form;
 use crate::{
     state::{SubscriptionSource, SubscriptionUpdate, bytes, model, try_change},
     ui::{
-        Field, action, column, confirm_action, edit_dialog_with_submit, icon_button, icon_tile,
-        page, panel,
+        Field, FormError, action, column, confirm_action, edit_dialog_with_submit, icon_button,
+        icon_tile, page, panel,
     },
 };
 
@@ -417,19 +417,18 @@ fn source_form(id: Option<Id>, window: &mut Window, cx: &mut App) {
         cx,
         move |fields, cx| {
             let local = fields[SOURCE_TYPE].choice() == FILE;
-            let location = if local {
-                fields[3].text()
-            } else {
-                fields[2].text()
-            };
+            let location_index = if local { 3 } else { 2 };
+            let location = fields[location_index].text();
+
             if location.is_empty() {
-                return Err(if local {
+                let message = if local {
                     tr("subscriptions.select_file")
                 } else {
                     tr("subscriptions.url_required")
-                }
-                .into());
+                };
+                return Err(FormError::field(location_index, message));
             }
+
             if !local
                 && !url::Url::parse(location).is_ok_and(|url| {
                     matches!(url.scheme(), "http" | "https")
@@ -438,15 +437,19 @@ fn source_form(id: Option<Id>, window: &mut Window, cx: &mut App) {
                         && url.password().is_none()
                 })
             {
-                return Err(tr("subscriptions.invalid_url").into());
+                return Err(FormError::field(
+                    location_index,
+                    tr("subscriptions.invalid_url"),
+                ));
             }
+
             let interval = fields[4].text();
             let update_interval_minutes = if interval.is_empty() {
                 0
             } else {
                 interval
                     .parse::<u32>()
-                    .map_err(|_| tr("routing.interval_invalid"))?
+                    .map_err(|_| FormError::field(4, tr("routing.interval_invalid")))?
             };
             let source = viabox_core::SubscriptionSource {
                 id: id.unwrap_or_default(),
@@ -465,7 +468,9 @@ fn source_form(id: Option<Id>, window: &mut Window, cx: &mut App) {
                 headers: if local {
                     Default::default()
                 } else {
-                    fields[6].request_headers()?
+                    fields[6]
+                        .request_headers()
+                        .map_err(|error| FormError::field(6, error))?
                 },
                 updated_at_ms: None,
                 usage: None,
