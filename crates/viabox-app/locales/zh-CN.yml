@@ -5,7 +5,7 @@ app:
   restart_admin: "以管理员身份重启"
   request_failed: "无法请求管理员权限"
   restart_failed: "无法以管理员身份重启"
-  tray_unavailable: "系统托盘暂不可用。要退出 ViaBox 并停止 sing-box 吗？"
+  tray_unavailable: "退出后将无法继续使用 ViaBox 的代理服务，确定退出吗？"
 
 common:
   cancel: "取消"
