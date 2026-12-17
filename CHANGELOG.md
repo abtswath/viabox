@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.2.1
+
+- Added on-demand TUN authorization for the Linux AppImage using pkexec with sudo as a fallback.
+- Clarified that quitting ViaBox stops the proxy service.
+
 ## v0.2.0
 
 - Upgraded to GPUI Kit 1.0 and the official GPUI runtime.
