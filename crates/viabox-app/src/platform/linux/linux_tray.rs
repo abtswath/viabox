@@ -1,6 +1,8 @@
 use crate::i18n::tr;
 use std::{
     collections::HashMap,
+    env,
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicI32, AtomicU32, Ordering::Relaxed},
@@ -9,7 +11,7 @@ use std::{
 };
 
 use async_channel::Sender;
-use gpui_kit::{AnyWindowHandle, App, AsyncApp, BackgroundExecutor, Global, QuitMode};
+use gpui_kit::{AnyWindowHandle, App, AsyncApp, BackgroundExecutor, Global, QuitMode, SvgRenderer};
 use zbus::{
     Proxy,
     connection::Builder,
@@ -84,22 +86,7 @@ pub(crate) fn start(cx: &mut App, silent: bool) {
     })
     .detach();
 
-    let icon: Pixmaps = cx
-        .svg_renderer()
-        .render_single_frame(ICON_SVG, 0.25)
-        .ok()
-        .and_then(|image| {
-            let size = image.size(0);
-            let pixels = image
-                .as_bytes(0)?
-                .chunks_exact(4)
-                .flat_map(|pixel| [pixel[3], pixel[2], pixel[1], pixel[0]])
-                .collect();
-            Some((size.width.into(), size.height.into(), pixels))
-        })
-        .into_iter()
-        .collect();
-
+    let icon = tray_pixmaps(&cx.svg_renderer());
     let (events, receiver) = async_channel::unbounded();
     let executor = cx.background_executor().clone();
     let server = executor.clone().spawn(async move {
@@ -206,6 +193,28 @@ fn mode_id(mode: OutboundMode) -> i32 {
 
 type Pixmaps = Vec<(i32, i32, Vec<u8>)>;
 
+fn tray_pixmaps(renderer: &SvgRenderer) -> Pixmaps {
+    let image = match renderer.render_single_frame(ICON_SVG, 0.25) {
+        Ok(image) => image,
+        Err(error) => {
+            eprintln!("Could not render the ViaBox tray icon: {error}");
+            return Vec::new();
+        }
+    };
+    let Some(frame) = image.as_bytes(0) else {
+        eprintln!("The ViaBox tray icon has no frame");
+        return Vec::new();
+    };
+
+    let size = image.size(0);
+    let pixels = frame
+        .chunks_exact(4)
+        .flat_map(|pixel| [pixel[3], pixel[2], pixel[1], pixel[0]])
+        .collect();
+
+    vec![(size.width.into(), size.height.into(), pixels)]
+}
+
 async fn serve(
     events: Sender<Event>,
     mode: Arc<MenuMode>,
@@ -218,6 +227,10 @@ async fn serve(
             Item {
                 events: events.clone(),
                 icon,
+                appimage: env::var_os("APPDIR").is_some_and(|dir| {
+                    Path::new(&dir).is_absolute()
+                        && env::current_exe().is_ok_and(|exe| exe.starts_with(dir))
+                }),
             },
         )?
         .serve_at(
@@ -288,6 +301,7 @@ async fn serve(
 struct Item {
     events: Sender<Event>,
     icon: Pixmaps,
+    appimage: bool,
 }
 
 #[zbus::interface(name = "org.kde.StatusNotifierItem")]
@@ -329,12 +343,17 @@ impl Item {
 
     #[zbus(property)]
     fn icon_name(&self) -> &str {
+        // GNOME prefers a theme name over IconPixmap, but AppImage installs no theme icon.
+        if self.appimage {
+            return "";
+        }
+
         "viabox"
     }
 
     #[zbus(property)]
     fn tool_tip(&self) -> (&str, &Pixmaps, &str, &str) {
-        ("viabox", &self.icon, "ViaBox", "")
+        (self.icon_name(), &self.icon, "ViaBox", "")
     }
 
     #[zbus(property)]
@@ -346,6 +365,29 @@ impl Item {
     fn menu(&self) -> ObjectPath<'static> {
         ObjectPath::from_static_str_unchecked(MENU_PATH)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn appimage_tray_and_tooltip_use_the_embedded_pixmap() {
+    let (events, _) = async_channel::unbounded();
+    let mut item = Item {
+        events,
+        icon: tray_pixmaps(&SvgRenderer::new(Arc::new(()))),
+        appimage: true,
+    };
+
+    assert_eq!(item.icon_name(), "");
+    assert_eq!(item.tool_tip().0, "");
+    assert_eq!(item.tool_tip().1, item.icon_pixmap());
+    let (width, height, pixels) = &item.icon_pixmap()[0];
+    assert_eq!(pixels.len(), (width * height * 4) as usize);
+    assert!(pixels.chunks_exact(4).any(|pixel| pixel[0] == 255));
+    assert!(pixels.chunks_exact(4).any(|pixel| pixel[0] == 0));
+
+    item.appimage = false;
+    assert_eq!(item.icon_name(), "viabox");
+    assert_eq!(item.tool_tip().0, "viabox");
 }
 
 struct MenuMode {
