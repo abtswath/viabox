@@ -2,6 +2,9 @@ use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() {
     println!("cargo:rerun-if-changed=locales");
+    println!("cargo:rerun-if-changed=src");
+    build_info();
+
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -49,6 +52,36 @@ fn main() {
         .expect("could not start the Windows resource compiler");
     assert!(status.success(), "failed to compile the ViaBox icon");
     println!("cargo:rustc-link-arg-bin=viabox={}", resource.display());
+}
+
+fn build_info() {
+    let target = env::var("TARGET").expect("Cargo did not set TARGET");
+    let date = chrono::Utc::now().date_naive();
+    println!("cargo:rustc-env=VIABOX_BUILD_TARGET={target}");
+    println!("cargo:rustc-env=VIABOX_BUILD_DATE={date}");
+
+    // HEAD changes on checkout, but a commit on the same branch updates its ref.
+    if let Some(head) = git(&["rev-parse", "--git-path", "HEAD"]) {
+        println!("cargo:rerun-if-changed={head}");
+        if let Some(branch) = git(&["symbolic-ref", "-q", "HEAD"])
+            && let Some(path) = git(&["rev-parse", "--git-path", &branch])
+        {
+            println!("cargo:rerun-if-changed={path}");
+        }
+    }
+
+    if let Some(commit) = git(&["rev-parse", "--short=12", "--verify", "HEAD"]) {
+        println!("cargo:rustc-env=VIABOX_COMMIT={commit}");
+    }
+}
+
+fn git(args: &[&str]) -> Option<String> {
+    let output = Command::new("git").args(args).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+
+    Some(String::from_utf8(output.stdout).ok()?.trim().to_owned())
 }
 
 fn resource_compiler() -> PathBuf {

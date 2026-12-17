@@ -309,6 +309,18 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn about_build_metadata_is_valid_without_requiring_git() {
+        assert!(!env!("CARGO_PKG_VERSION").is_empty());
+        assert!(!env!("VIABOX_BUILD_TARGET").is_empty());
+        chrono::NaiveDate::parse_from_str(env!("VIABOX_BUILD_DATE"), "%Y-%m-%d").unwrap();
+
+        if let Some(commit) = option_env!("VIABOX_COMMIT") {
+            assert!(commit.len() >= 12);
+            assert!(commit.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        }
+    }
+
+    #[test]
     fn folds_only_long_arrays_at_the_expected_preview_paths() {
         let long = vec![json!({"name": "a", "values": [1, 2]}); 4];
         let value = json!({
@@ -934,7 +946,29 @@ fn settings_panel(
                 tr("settings.extension"),
                 extension_group(output, draft, preview),
             ),
+            settings_page(tr("settings.about"), about_group()),
         ])
+}
+
+fn about_group() -> SettingGroup {
+    let details = [
+        ("settings.version", env!("CARGO_PKG_VERSION")),
+        (
+            "settings.commit",
+            option_env!("VIABOX_COMMIT").unwrap_or("—"),
+        ),
+        ("settings.build_date", env!("VIABOX_BUILD_DATE")),
+        ("settings.build_target", env!("VIABOX_BUILD_TARGET")),
+    ];
+
+    SettingGroup::new()
+        .title("ViaBox")
+        .items(details.into_iter().map(|(label, value)| {
+            SettingItem::new(
+                tr(label),
+                SettingField::render(move |_, _, _| div().text_sm().child(value)),
+            )
+        }))
 }
 
 fn entries(value: &str) -> Vec<String> {
