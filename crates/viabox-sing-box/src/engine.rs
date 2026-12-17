@@ -4,6 +4,7 @@ use std::{
     net::{Ipv4Addr, SocketAddr, TcpListener},
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
+    sync::Arc,
     time::Duration,
 };
 
@@ -18,6 +19,9 @@ use tokio::{
 
 use crate::{ApiClient, Version};
 
+#[cfg(target_os = "linux")]
+mod appimage;
+
 const START_TIMEOUT: Duration = Duration::from_secs(15);
 const STOP_TIMEOUT: Duration = Duration::from_secs(15);
 const API_TAG: &str = "viabox-api";
@@ -27,6 +31,9 @@ pub enum EngineError {
     #[cfg(target_os = "linux")]
     #[error("Linux TUN authorization failed: {0}")]
     TunPermission(String),
+    #[cfg(target_os = "linux")]
+    #[error("AppImage TUN authorization unavailable: {0}")]
+    AppImageAuthorization(String),
     #[error("cannot listen on API port {port}: {source}")]
     ApiPort { port: u16, source: io::Error },
     #[error("failed to register the TUN firewall rule: {0}")]
@@ -199,13 +206,26 @@ pub async fn wait_exit(exit: &mut watch::Receiver<Option<EngineExit>>) -> Option
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Launch {
+    Direct,
+    Tun,
+    #[cfg(target_os = "linux")]
+    Helper,
+    #[cfg(target_os = "linux")]
+    AppImagePkexec,
+    #[cfg(target_os = "linux")]
+    AppImageSudo,
+}
+
 struct Prepared {
     executable: PathBuf,
     work_dir: PathBuf,
     address: SocketAddr,
     secret: String,
     config_path: PathBuf,
-    files: TempDir,
+    // Keep the same config alive across authorization attempts and until the engine exits.
+    files: Arc<TempDir>,
 }
 
 async fn prepare(
@@ -281,7 +301,7 @@ async fn prepare(
         address,
         secret,
         config_path,
-        files,
+        files: Arc::new(files),
     })
 }
 
@@ -344,21 +364,16 @@ impl Prepared {
         Ok(())
     }
 
-    async fn start(self, options: &EngineOptions, _tun: bool) -> Result<Engine, EngineError> {
+    async fn start(self, options: &EngineOptions, tun: bool) -> Result<Engine, EngineError> {
         if options.api_port != 0 {
             TcpListener::bind(self.address).map_err(|source| EngineError::ApiPort {
                 port: self.address.port(),
                 source,
             })?;
         }
-        let api = ApiClient::new(self.address, &self.secret)?;
-        let epoch = uuid::Uuid::new_v4().to_string();
-        #[cfg(target_os = "linux")]
-        let authorize = _tun && self.executable == Path::new("/usr/lib/viabox/sing-box");
-        #[cfg(not(target_os = "linux"))]
-        let authorize = false;
 
-        let mut command = if authorize {
+        #[cfg(target_os = "linux")]
+        if tun && self.executable == Path::new("/usr/lib/viabox/sing-box") {
             let mut command = Command::new("/usr/bin/pkexec");
             command.args([
                 "--disable-internal-agent",
@@ -366,12 +381,26 @@ impl Prepared {
                 "/usr/lib/viabox/viabox-tun",
             ]);
             command.arg(std::process::id().to_string());
-            command
-        } else {
-            let mut command = Command::new(&self.executable);
-            command.args(["run", "--disable-color", "-c"]);
-            command
-        };
+            return self.launch(command, Launch::Helper).await;
+        }
+
+        #[cfg(target_os = "linux")]
+        if tun && appimage::is_bundled(&self.executable) {
+            return self
+                .start_appimage(Path::new("/usr/bin/pkexec"), Path::new("/usr/bin/sudo"))
+                .await;
+        }
+
+        let mut command = Command::new(&self.executable);
+        command.args(["run", "--disable-color", "-c"]);
+        self.launch(command, if tun { Launch::Tun } else { Launch::Direct })
+            .await
+    }
+
+    async fn launch(&self, mut command: Command, mode: Launch) -> Result<Engine, EngineError> {
+        let api = ApiClient::new(self.address, &self.secret)?;
+        let epoch = uuid::Uuid::new_v4().to_string();
+        let authorize = !matches!(mode, Launch::Direct | Launch::Tun);
 
         command
             .arg(&self.config_path)
@@ -385,6 +414,16 @@ impl Prepared {
         #[cfg(windows)]
         let job = crate::windows_process::Job::prepare(&mut command)?;
         let mut child = command.spawn().map_err(|error| {
+            #[cfg(target_os = "linux")]
+            if matches!(mode, Launch::AppImagePkexec | Launch::AppImageSudo)
+                && matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+                )
+            {
+                return EngineError::AppImageAuthorization(error.to_string());
+            }
+
             #[cfg(target_os = "linux")]
             if authorize {
                 return EngineError::TunPermission(error.to_string());
@@ -401,8 +440,8 @@ impl Prepared {
         let stderr_task = tokio::spawn(stderr_tail(stderr));
         let (stop, stop_rx) = oneshot::channel();
         let (exit_tx, mut exit) = watch::channel(None);
-        let files = self.files;
-        let secret = self.secret;
+        let files = Arc::clone(&self.files);
+        let secret = self.secret.clone();
         tokio::spawn(async move {
             #[cfg(windows)]
             let _job = job;
@@ -473,13 +512,25 @@ impl Prepared {
             }
             ended = wait_exit(&mut exit) => {
                 #[cfg(target_os = "linux")]
-                let denied = authorize && ended.as_ref().is_some_and(|exit| matches!(exit.code, Some(126 | 127)));
+                let code = ended.as_ref().and_then(|exit| exit.code);
 
                 let message = ended.and_then(|exit| exit.message.or_else(|| Some(format!("exit code {:?}", exit.code))));
                 let message = message.unwrap_or_else(|| "process monitor ended".into());
 
                 #[cfg(target_os = "linux")]
-                if _tun && (denied || message.contains("permission denied") || message.contains("operation not permitted"))
+                if (mode == Launch::AppImagePkexec && code == Some(127))
+                    || (mode == Launch::AppImageSudo && (matches!(code, Some(126 | 127)) || message.starts_with("sudo:")))
+                {
+                    return Err(EngineError::AppImageAuthorization(message));
+                }
+
+                #[cfg(target_os = "linux")]
+                let denied = (authorize && matches!(code, Some(126 | 127)))
+                    || message.contains("permission denied")
+                    || message.contains("operation not permitted");
+
+                #[cfg(target_os = "linux")]
+                if mode != Launch::Direct && denied
                 {
                     return Err(EngineError::TunPermission(message));
                 }

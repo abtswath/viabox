@@ -81,6 +81,8 @@ impl Message {
                 EngineError::ApiPort { port, .. } => return Self::Port(*port),
                 #[cfg(target_os = "linux")]
                 EngineError::TunPermission(_) => "error.linux_tun",
+                #[cfg(target_os = "linux")]
+                EngineError::AppImageAuthorization(_) => "error.appimage_tun",
                 EngineError::Firewall(_) => "error.firewall",
                 EngineError::Rpc(error) => return Self::rpc(error),
                 EngineError::Io(error) => return Self::io(error),

@@ -584,6 +584,7 @@ builtin:
 error:
   linux_autostart: "Could not update the user autostart file."
   linux_tun: "TUN requires network administration privileges. Install the DEB or RPM and authorize the request, or use an engine with existing permissions."
+  appimage_tun: "AppImage TUN authorization failed. Check setpriv and either pkexec with a desktop authentication agent or sudo with askpass."
   linux_proxy: "Could not access desktop proxy settings. Check your GNOME or KDE session and desktop tools."
   node_test: "Node test failed"
   permission: "Permission denied. Check your access rights."
