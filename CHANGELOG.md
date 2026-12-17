@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.2.2
+
+- Fixed a missing tray icon on GNOME when running the Linux AppImage.
+- Added an About page in Settings showing the app version, commit hash, build date and target platform.
+
 ## v0.2.1
 
 - Added on-demand TUN authorization for the Linux AppImage using pkexec with sudo as a fallback.
