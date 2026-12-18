@@ -877,33 +877,22 @@ fn settings_panel(
         .item(SettingItem::new(
             tr("history.storage"),
             SettingField::render(|_, _, _| {
-                h_flex()
-                    .gap_2()
-                    .child(
-                        Button::new("compact")
-                            .label(tr("history.compact"))
-                            .small()
-                            .outline()
-                            .on_click(|_, _, cx| crate::backend::maintain(cx, false)),
-                    )
-                    .child(
-                        Button::new("clear-history")
-                            .label(tr("history.clear"))
-                            .small()
-                            .danger()
-                            .on_click(|_, window, cx| {
-                                crate::ui::confirm_action(
-                                    tr("history.clear"),
-                                    tr("history.confirm"),
-                                    window,
-                                    cx,
-                                    |cx| {
-                                        crate::backend::maintain(cx, true);
-                                        Ok(())
-                                    },
-                                )
-                            }),
-                    )
+                Button::new("clear-history")
+                    .label(tr("history.clear"))
+                    .small()
+                    .danger()
+                    .on_click(|_, window, cx| {
+                        crate::ui::confirm_action(
+                            tr("history.clear"),
+                            tr("history.confirm"),
+                            window,
+                            cx,
+                            |cx| {
+                                crate::backend::clear_statistics(cx);
+                                Ok(())
+                            },
+                        )
+                    })
             }),
         ))
         .item(url_setting(

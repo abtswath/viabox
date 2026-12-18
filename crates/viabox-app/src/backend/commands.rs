@@ -35,7 +35,7 @@ pub(super) enum Command {
     Subscription(Option<Id>, Box<SubscriptionSource>, Reply<usize>),
     Rule(Id),
     Prepare(Box<RuleSet>, Reply<RuleResponse>),
-    Maintain(bool, Reply<Task<()>>),
+    ClearStatistics(Reply<Task<()>>),
     #[cfg(test)]
     Edit(
         Box<dyn FnOnce(&mut Profile) + Send>,
@@ -195,8 +195,8 @@ pub(crate) fn prepare_rule(cx: &App, set: RuleSet) -> Pending<RuleResponse> {
     request(cx, |tx| Command::Prepare(Box::new(set), tx))
 }
 
-pub(crate) fn maintain(cx: &mut App, clear: bool) {
-    let task = request(cx, |tx| Command::Maintain(clear, tx));
+pub(crate) fn clear_statistics(cx: &mut App) {
+    let task = request(cx, Command::ClearStatistics);
     cx.spawn(async move |cx| {
         let result: Result<()> = async {
             task.await?.await??;
@@ -212,7 +212,7 @@ pub(crate) fn maintain(cx: &mut App, clear: bool) {
             Ok(()) => NOTIFICATIONS.notify(Completed {
                 cx,
                 window: None,
-                text: crate::i18n::tr("history.done"),
+                text: crate::i18n::tr("history.cleared"),
             }),
         });
     })
@@ -399,13 +399,8 @@ impl Command {
                 }
             }
             Self::Prepare(set, tx) => scheduler.rule(core, *set, Some(tx), events).await,
-            Self::Maintain(clear, tx) => {
-                let cutoff = if clear {
-                    None
-                } else {
-                    Some(scheduler.cutoff())
-                };
-                let _ = tx.try_send(Ok(core.maintain_statistics(cutoff)));
+            Self::ClearStatistics(tx) => {
+                let _ = tx.try_send(Ok(core.maintain_statistics(None)));
             }
             #[cfg(test)]
             Self::Edit(edit, done) => {

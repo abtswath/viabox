@@ -60,13 +60,6 @@ impl Scheduler {
         }
     }
 
-    pub fn cutoff(&self) -> i64 {
-        if self.retention == 0 {
-            return 0;
-        }
-        crate::state::start_of_day(crate::state::today() - i64::from(self.retention))
-    }
-
     pub fn leave(&mut self, core: &Core) {
         if core.has_pending_changes() && self.apply_when.is_some() {
             self.apply_when = Some(ApplyWhen::Immediately);
@@ -188,7 +181,8 @@ impl Scheduler {
         if self.last_maintenance != Some(day) {
             self.last_maintenance = Some(day);
             if self.retention != 0 {
-                let task = core.maintain_statistics(Some(self.cutoff()));
+                let cutoff = crate::state::start_of_day(day - i64::from(self.retention));
+                let task = core.maintain_statistics(Some(cutoff));
                 let events = events.clone();
                 tokio::spawn(async move {
                     if let Err(error) = async {
