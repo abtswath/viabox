@@ -518,10 +518,14 @@ impl Prepared {
                 let message = message.unwrap_or_else(|| "process monitor ended".into());
 
                 #[cfg(target_os = "linux")]
-                if (mode == Launch::AppImagePkexec && code == Some(127))
+                if (mode == Launch::AppImagePkexec && code == Some(127) && message.contains(appimage::NO_AGENT))
                     || (mode == Launch::AppImageSudo && (matches!(code, Some(126 | 127)) || message.starts_with("sudo:")))
                 {
-                    return Err(EngineError::AppImageAuthorization(message));
+                    let detail = match code {
+                        Some(code) => format!("exit {code}: {message}"),
+                        None => message,
+                    };
+                    return Err(EngineError::AppImageAuthorization(detail));
                 }
 
                 #[cfg(target_os = "linux")]
@@ -532,6 +536,10 @@ impl Prepared {
                 #[cfg(target_os = "linux")]
                 if mode != Launch::Direct && denied
                 {
+                    if mode == Launch::AppImagePkexec && let Some(code) = code {
+                        return Err(EngineError::TunPermission(format!("pkexec exit {code}: {message}")));
+                    }
+
                     return Err(EngineError::TunPermission(message));
                 }
 

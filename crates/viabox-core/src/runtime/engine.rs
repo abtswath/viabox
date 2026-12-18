@@ -75,6 +75,20 @@ impl Core {
                 (_, Err(error)) => {
                     Recovery::Failed(format!("could not stop failed instance: {error}"))
                 }
+                // Restoring a TUN instance would prompt again after a failed authorization.
+                #[cfg(target_os = "linux")]
+                (Some((_, _, prior)), Ok(()))
+                    if prior.tun
+                        && matches!(
+                            error,
+                            CoreError::Engine(
+                                EngineError::TunPermission(_)
+                                    | EngineError::AppImageAuthorization(_)
+                            )
+                        ) =>
+                {
+                    return Err(error);
+                }
                 (Some((profile, config, permissions)), Ok(())) => {
                     match self
                         .launch_with_proxy(profile, config, permissions, restore_proxy)

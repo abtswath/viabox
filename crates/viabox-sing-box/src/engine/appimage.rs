@@ -1,8 +1,10 @@
-use std::{env, path::Path};
+use std::{env, path::Path, time::Duration};
 
 use tokio::process::Command;
 
 use super::{Engine, EngineError, Launch, Prepared};
+
+pub(super) const NO_AGENT: &str = "No authentication agent found";
 
 pub(super) fn is_bundled(executable: &Path) -> bool {
     let Some(dir) = env::var_os("APPDIR") else {
@@ -25,14 +27,29 @@ impl Prepared {
         pkexec: &Path,
         sudo: &Path,
     ) -> Result<Engine, EngineError> {
-        let mut command = Command::new(pkexec);
-        command.args(["--disable-internal-agent", "--keep-cwd"]);
-        let failure = match self
-            .launch(elevated(command, &self.executable), Launch::AppImagePkexec)
-            .await
-        {
-            Err(EngineError::AppImageAuthorization(message)) => message,
-            result => return result,
+        // At login the desktop may register its polkit agent after autostart.
+        let mut delays = [1, 2, 4].into_iter();
+        let mut attempts = 0;
+        let failure = loop {
+            attempts += 1;
+            let mut command = Command::new(pkexec);
+            command.args(["--disable-internal-agent", "--keep-cwd"]);
+            let message = match self
+                .launch(elevated(command, &self.executable), Launch::AppImagePkexec)
+                .await
+            {
+                Err(EngineError::AppImageAuthorization(message)) => message,
+                result => return result,
+            };
+
+            if message.contains(NO_AGENT)
+                && let Some(delay) = delays.next()
+            {
+                tokio::time::sleep(Duration::from_secs(delay)).await;
+                continue;
+            }
+
+            break format!("pkexec ({attempts} attempts): {message}");
         };
 
         // sudo consults its credential cache before invoking the configured askpass.
@@ -43,7 +60,7 @@ impl Prepared {
             .await
         {
             Err(EngineError::AppImageAuthorization(message)) => Err(
-                EngineError::AppImageAuthorization(format!("pkexec: {failure}\nsudo: {message}")),
+                EngineError::AppImageAuthorization(format!("{failure}\nsudo: {message}")),
             ),
             result => result,
         }
@@ -100,10 +117,12 @@ mod tests {
         ));
     }
 
-    fn mock_tool(path: &Path, status: i32) {
+    fn mock_tool(path: &Path, status: i32, diagnostic: &str) {
         let script = format!(
             r#"#!/bin/sh
 printf '%s\n' "$@" > "${{0##*/}}.args"
+echo attempt >> "${{0##*/}}.calls"
+echo '{diagnostic}' >&2
 exit {status}
 "#
         );
@@ -113,17 +132,19 @@ exit {status}
 
     #[tokio::test]
     async fn sudo_only_follows_missing_or_unavailable_pkexec() {
-        for (status, fallback) in [
-            (None, true),
-            (Some(127), true),
-            (Some(126), false),
-            (Some(1), false),
+        for (status, diagnostic, attempts, fallback) in [
+            (None, "", 0, true),
+            (Some(127), NO_AGENT, 4, true),
+            (Some(127), "", 1, false),
+            (Some(127), "Not authorized", 1, false),
+            (Some(126), "Request dismissed", 1, false),
+            (Some(1), "", 1, false),
         ] {
             let root = tempfile::tempdir().unwrap();
             let pkexec = root.path().join("pkexec");
             let sudo = root.path().join("sudo");
             if let Some(status) = status {
-                mock_tool(&pkexec, status);
+                mock_tool(&pkexec, status, diagnostic);
             }
 
             let options = EngineOptions {
@@ -142,11 +163,13 @@ exit {status}
                 assert!(matches!(error, Err(EngineError::AppImageAuthorization(_))));
             }
 
-            mock_tool(&sudo, 127);
+            mock_tool(&sudo, 127, "sudo: no askpass");
             let result = prepared.start_appimage(&pkexec, &sudo).await;
             let sudo_args = prepared.work_dir.join("sudo.args");
 
             if status.is_some() {
+                let calls = fs::read_to_string(prepared.work_dir.join("pkexec.calls")).unwrap();
+                assert_eq!(calls.lines().count(), attempts);
                 let args = fs::read_to_string(prepared.work_dir.join("pkexec.args")).unwrap();
                 assert!(
                     args.starts_with("--disable-internal-agent\n--keep-cwd\n/usr/bin/setpriv\n")
@@ -167,7 +190,7 @@ exit {status}
                     prepared.config_path.display()
                 )));
                 assert!(prepared.config_path.is_file());
-            } else if status == Some(126) {
+            } else if matches!(status, Some(126 | 127)) {
                 assert!(matches!(result, Err(EngineError::TunPermission(_))));
             } else {
                 assert!(matches!(result, Err(EngineError::Process { .. })));
