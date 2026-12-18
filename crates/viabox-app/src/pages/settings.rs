@@ -642,7 +642,8 @@ fn settings_panel(
                     Ok(())
                 },
             )
-            .description(tr("settings.servers_help")),
+            .description(tr("settings.servers_help"))
+            .disabled(!prefs.dns.enabled),
         )
         .item(
             dns_choice(
@@ -652,7 +653,8 @@ fn settings_panel(
                 |prefs| prefs.dns.default_server.as_deref().unwrap_or_default(),
                 |prefs, value| prefs.dns.default_server = (!value.is_empty()).then_some(value),
             )
-            .description(tr("settings.direct_help")),
+            .description(tr("settings.direct_help"))
+            .disabled(!prefs.dns.enabled),
         )
         .item(
             dns_choice(
@@ -664,24 +666,32 @@ fn settings_panel(
                 |prefs| prefs.dns.remote_server.as_deref().unwrap_or_default(),
                 |prefs, value| prefs.dns.remote_server = (!value.is_empty()).then_some(value),
             )
-            .description(tr("settings.remote_help")),
+            .description(tr("settings.remote_help"))
+            .disabled(!prefs.dns.enabled),
         )
-        .item(dns_choice(
-            tr("settings.bootstrap"),
-            tr("settings.system_dns"),
-            prefs.dns.servers.iter().filter(|address| {
-                dns_endpoint(address).is_ok_and(|server| server.get("domain_resolver").is_none())
-            }),
-            |prefs| prefs.dns.bootstrap_server.as_deref().unwrap_or_default(),
-            |prefs, value| prefs.dns.bootstrap_server = (!value.is_empty()).then_some(value),
-        ))
-        .item(dns_choice(
-            tr("settings.node_dns"),
-            tr("settings.use_direct"),
-            prefs.dns.servers.iter(),
-            |prefs| prefs.dns.proxy_server.as_deref().unwrap_or_default(),
-            |prefs, value| prefs.dns.proxy_server = (!value.is_empty()).then_some(value),
-        ))
+        .item(
+            dns_choice(
+                tr("settings.bootstrap"),
+                tr("settings.system_dns"),
+                prefs.dns.servers.iter().filter(|address| {
+                    dns_endpoint(address)
+                        .is_ok_and(|server| server.get("domain_resolver").is_none())
+                }),
+                |prefs| prefs.dns.bootstrap_server.as_deref().unwrap_or_default(),
+                |prefs, value| prefs.dns.bootstrap_server = (!value.is_empty()).then_some(value),
+            )
+            .disabled(!prefs.dns.enabled),
+        )
+        .item(
+            dns_choice(
+                tr("settings.node_dns"),
+                tr("settings.use_direct"),
+                prefs.dns.servers.iter(),
+                |prefs| prefs.dns.proxy_server.as_deref().unwrap_or_default(),
+                |prefs, value| prefs.dns.proxy_server = (!value.is_empty()).then_some(value),
+            )
+            .disabled(!prefs.dns.enabled),
+        )
         .item(pick(
             tr("settings.strategy"),
             &[
@@ -698,21 +708,24 @@ fn settings_panel(
             |prefs| prefs.dns.cache,
             |prefs, value| prefs.dns.cache = value,
         ))
-        .item(text_setting(
-            "settings.capacity",
-            tr("settings.minimum"),
-            false,
-            |prefs| prefs.dns.cache_capacity.to_string(),
-            |prefs, value| {
-                prefs.dns.cache_capacity = value
-                    .trim()
-                    .parse::<u32>()
-                    .ok()
-                    .filter(|capacity| *capacity >= 1024)
-                    .ok_or(tr("settings.invalid_capacity"))?;
-                Ok(())
-            },
-        ))
+        .item(
+            text_setting(
+                "settings.capacity",
+                tr("settings.minimum"),
+                false,
+                |prefs| prefs.dns.cache_capacity.to_string(),
+                |prefs, value| {
+                    prefs.dns.cache_capacity = value
+                        .trim()
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|capacity| *capacity >= 1024)
+                        .ok_or(tr("settings.invalid_capacity"))?;
+                    Ok(())
+                },
+            )
+            .disabled(!prefs.dns.cache),
+        )
         .item(toggle(
             tr("settings.reverse"),
             |prefs| prefs.dns.reverse_mapping,
@@ -743,7 +756,8 @@ fn settings_panel(
                     Ok(())
                 },
             )
-            .description(tr("settings.hosts_help")),
+            .description(tr("settings.hosts_help"))
+            .disabled(!prefs.dns.enabled),
         );
 
     let application = SettingGroup::new()
@@ -1369,7 +1383,7 @@ fn textarea_setting(
     let label = tr(key);
     SettingItem::new(
         label,
-        SettingField::render(move |_, window, cx| {
+        SettingField::render(move |options, window, cx| {
             let state = window.use_keyed_state(key, cx, |window, cx| {
                 let value = get(&model(cx).read(cx).settings);
                 let input = cx.new(|cx| {
@@ -1407,6 +1421,7 @@ fn textarea_setting(
             });
             Textarea::new(&state.read(cx).input)
                 .aria_label(label)
+                .disabled(options.is_disabled())
                 .w_full()
                 .h(px(TEXTAREA_HEIGHT))
         }),

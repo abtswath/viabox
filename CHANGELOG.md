@@ -6,6 +6,7 @@
 - Added optional daily log files with a configurable retention limit.
 - Fixed AppImage TUN startup when the desktop authentication agent is slow to start and prevented repeated prompts after cancellation.
 - Removed the manual traffic compaction button. Expired details are still summarized automatically.
+- Disabled DNS server and Hosts fields when custom DNS is off, and the cache capacity field when DNS caching is off.
 
 ## v0.2.2
 
