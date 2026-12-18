@@ -33,6 +33,7 @@ pub(crate) type Result<T> = std::result::Result<T, AppError>;
 type Pending<T> = Pin<Box<dyn Future<Output = Result<T>>>>;
 
 mod commands;
+pub(crate) mod file_logs;
 mod scheduler;
 mod streams;
 use crate::state::{connections, desktop, logs, runtime};
@@ -60,11 +61,13 @@ struct Streams {
     groups: bool,
     outbounds: bool,
     logs: bool,
+    file_logging: bool,
 }
 
 impl Streams {
     fn switch(&mut self, route: Option<&str>) -> bool {
         let mut next = Self::for_route(route);
+        next.file_logging = self.file_logging;
         next.generation = self.generation;
         if *self == next {
             return false;
@@ -75,7 +78,11 @@ impl Streams {
     }
 
     fn any(self) -> bool {
-        self.status || self.connections || self.groups || self.outbounds || self.logs
+        self.status || self.connections || self.groups || self.outbounds || self.wants_logs()
+    }
+
+    fn wants_logs(self) -> bool {
+        self.logs || self.file_logging
     }
 
     fn for_route(route: Option<&str>) -> Self {
@@ -90,6 +97,7 @@ impl Streams {
             outbounds: strategies
                 || route.is_some_and(|path| crate::router::is_active(path, "/subscriptions")),
             logs: route == Some("/logs"),
+            file_logging: false,
         }
     }
 }
@@ -99,6 +107,7 @@ pub(crate) struct Backend {
     #[cfg(windows)]
     pub(crate) session_end: viabox_core::SessionEnd,
     jobs: Sender<Command>,
+    file_logs: Sender<file_logs::Record>,
     event_tx: Sender<Event>,
     visible: watch::Sender<Streams>,
     last_input: watch::Sender<Instant>,
@@ -154,6 +163,7 @@ pub(crate) fn open(resume_tun: bool) -> Result<Worker> {
         save_desktop(&desktop_path, desktop.clone())?;
     }
 
+    let log_dir = data.join("logs");
     let mut model = ProfileState::new(core.snapshot(), data);
     #[cfg(target_os = "linux")]
     if exe == Path::new("/usr/lib/viabox/viabox") {
@@ -164,6 +174,7 @@ pub(crate) fn open(resume_tun: bool) -> Result<Worker> {
     let startup_tun =
         (resume_tun && !model.settings.tun_enabled).then(|| model.settings.tun.clone());
     let (jobs, requests) = async_channel::bounded(64);
+    let (file_logs, records) = async_channel::unbounded();
     let (event_tx, events) = async_channel::bounded(32);
     let worker_events = event_tx.clone();
     let (visible, visibility) = watch::channel(Streams::default());
@@ -196,6 +207,7 @@ pub(crate) fn open(resume_tun: bool) -> Result<Worker> {
                 {
                     return;
                 }
+                let writer = tokio::spawn(file_logs::run(log_dir, records, worker_events.clone()));
                 run(
                     &mut core,
                     requests,
@@ -207,6 +219,9 @@ pub(crate) fn open(resume_tun: bool) -> Result<Worker> {
                     days,
                 )
                 .await;
+                if let Err(error) = writer.await {
+                    eprintln!("ViaBox log task: {error}");
+                }
             });
             drop(core);
             let _ = done.try_send(());
@@ -217,6 +232,7 @@ pub(crate) fn open(resume_tun: bool) -> Result<Worker> {
         #[cfg(windows)]
         session_end,
         jobs,
+        file_logs,
         event_tx,
         visible,
         last_input,
@@ -247,6 +263,7 @@ async fn await_tray(ready: tokio::sync::oneshot::Receiver<()>, quit: &Receiver<(
 
 impl Backend {
     pub(crate) fn stop(&self) {
+        self.file_logs.close();
         self.jobs.close();
         self.shutdown.close();
         self.event_tx.close();
@@ -273,6 +290,9 @@ impl Backend {
 impl Worker {
     pub(crate) fn install(&self, cx: &mut App) {
         cx.set_global(self.backend.clone());
+        if self.desktop.file_logging {
+            configure_logging(cx, &self.desktop);
+        }
         #[cfg(target_os = "linux")]
         if model(cx).read(cx).tun_authorized.is_some() {
             let response = request(cx, |tx| Command::TunAccess(None, tx));
@@ -320,6 +340,19 @@ impl Worker {
     }
 }
 
+fn configure_logging(cx: &mut App, prefs: &DesktopPreferences) {
+    let backend = cx.global::<Backend>();
+    let limit = prefs.file_logging.then_some(prefs.log_file_limit);
+    let sender = backend.file_logs.clone();
+    let _ = sender.try_send(file_logs::Record::Configure(limit));
+    backend
+        .visible
+        .send_modify(|streams| streams.file_logging = prefs.file_logging);
+    logs(cx).update(cx, |state, _| {
+        state.file = prefs.file_logging.then_some(sender);
+    });
+}
+
 pub(crate) fn edit_desktop(cx: &mut App, edit: impl FnOnce(&mut DesktopPreferences)) {
     let handle = desktop(cx);
     let old = handle.read(cx).clone();
@@ -346,6 +379,10 @@ pub(crate) fn edit_desktop(cx: &mut App, edit: impl FnOnce(&mut DesktopPreferenc
                     error: error.context("error.save"),
                 });
             });
+        } else if old.file_logging != next.file_logging
+            || (next.file_logging && old.log_file_limit != next.log_file_limit)
+        {
+            cx.update(|cx| configure_logging(cx, &next));
         }
     })
     .detach();

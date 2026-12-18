@@ -15,6 +15,7 @@ fn latest(tasks: &mut JoinSet<()>, events: &Sender<Event>) -> Sender<Event> {
 
 pub(super) fn subscribe(
     tasks: &mut JoinSet<()>,
+    log_stream: Option<&mut JoinSet<()>>,
     api: ApiClient,
     connections: Option<watch::Receiver<ConnectionView>>,
     events: Sender<Event>,
@@ -46,6 +47,7 @@ pub(super) fn subscribe(
     if streams.status {
         feed.follow(
             tasks,
+            true,
             |client| async move { client.status(Duration::from_secs(1)).await },
             Event::Status,
         );
@@ -54,6 +56,7 @@ pub(super) fn subscribe(
     if streams.groups {
         feed.follow(
             tasks,
+            true,
             |client| async move { client.groups().await },
             Event::Groups,
         );
@@ -62,14 +65,18 @@ pub(super) fn subscribe(
     if streams.outbounds {
         feed.follow(
             tasks,
+            true,
             |client| async move { client.outbounds().await },
             Event::Outbounds,
         );
     }
 
-    if streams.logs {
+    if streams.wants_logs()
+        && let Some(log_stream) = log_stream
+    {
         feed.follow(
-            tasks,
+            log_stream,
+            false,
             |client| async move { client.logs().await },
             Event::Logs,
         );
@@ -92,6 +99,7 @@ impl Feed {
     fn follow<T, F>(
         &self,
         tasks: &mut JoinSet<()>,
+        latest_only: bool,
         open: impl Fn(ApiClient) -> F + Send + 'static,
         wrap: fn(T) -> Event,
     ) where
@@ -101,7 +109,7 @@ impl Feed {
             + 'static,
     {
         let feed = self.clone();
-        let snapshots = (!feed.streams.logs).then(|| latest(tasks, &feed.events));
+        let snapshots = latest_only.then(|| latest(tasks, &feed.events));
         tasks.spawn(async move {
             let mut retry = 1;
             loop {

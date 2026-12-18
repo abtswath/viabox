@@ -6,13 +6,13 @@ use gpui_kit::component::{Sizable, button::Button, h_flex, v_flex};
 use gpui_kit::{
     App, AppContext, Axis, Context, Entity, IntoElement, ParentElement, SharedString, Styled,
     Subscription, Task, Window,
-    base::StyledExt,
+    base::{Disableable, StyledExt},
     component::{
         ActiveTheme, TITLE_BAR_HEIGHT, Theme, ThemeMode,
         button::{ButtonVariants, Toggle, ToggleGroup},
         input::{
-            Editor, EditorState, Input, InputEvent, InputState, Position, Rope, Textarea,
-            TextareaState,
+            Editor, EditorState, Input, InputEvent, InputState, NumberInput, Position, Rope,
+            Textarea, TextareaState,
         },
         setting::{SettingField, SettingGroup, SettingItem, SettingPage, Settings},
     },
@@ -834,6 +834,14 @@ fn settings_panel(
             },
         ))
         .item(SettingItem::new(
+            tr("settings.file_logging"),
+            SettingField::switch(
+                |cx| crate::state::desktop(cx).read(cx).file_logging,
+                |v, cx| crate::backend::edit_desktop(cx, |prefs| prefs.file_logging = v),
+            ),
+        ))
+        .item(log_file_limit_setting())
+        .item(SettingItem::new(
             tr("settings.silent"),
             SettingField::switch(
                 |cx| crate::state::desktop(cx).read(cx).silent,
@@ -1107,6 +1115,58 @@ fn save_text_setting(
 struct SettingInput {
     input: Entity<InputState>,
     _subscription: Subscription,
+}
+
+fn log_file_limit_setting() -> SettingItem {
+    let label = tr("settings.log_file_limit");
+    SettingItem::new(
+        label,
+        SettingField::render(move |options, window, cx| {
+            let state = window.use_keyed_state("settings.log_file_limit", cx, |window, cx| {
+                let saved = crate::state::desktop(cx).read(cx).log_file_limit;
+                let input = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .default_value(saved.to_string())
+                        .min(0.0)
+                        .step(1.0)
+                        .validate(|text, _| text.is_empty() || text.parse::<usize>().is_ok())
+                });
+                let subscription = cx.subscribe_in(
+                    &input,
+                    window,
+                    |_: &mut SettingInput, input, event, window, cx| {
+                        // Saving a partial number would immediately prune older log files.
+                        if !matches!(event, InputEvent::Blur) {
+                            return;
+                        }
+
+                        let saved = crate::state::desktop(cx).read(cx).log_file_limit;
+                        let text = input.read(cx).value();
+                        let limit = text.parse().unwrap_or(saved);
+                        if limit != saved {
+                            crate::backend::edit_desktop(cx, |prefs| prefs.log_file_limit = limit);
+                        }
+
+                        let value = limit.to_string();
+                        if text != value {
+                            input.update(cx, |input, cx| input.set_value(value, window, cx));
+                        }
+                    },
+                );
+
+                SettingInput {
+                    input,
+                    _subscription: subscription,
+                }
+            });
+
+            NumberInput::new(&state.read(cx).input)
+                .accessibility_label(label)
+                .with_size(options.size())
+                .disabled(options.is_disabled() || !crate::state::desktop(cx).read(cx).file_logging)
+                .w_32()
+        }),
+    )
 }
 
 fn text_setting(

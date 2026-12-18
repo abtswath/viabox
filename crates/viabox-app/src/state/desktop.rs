@@ -5,6 +5,8 @@ use super::*;
 pub(crate) struct DesktopPreferences {
     pub silent: bool,
     pub auto_launch: bool,
+    pub file_logging: bool,
+    pub log_file_limit: usize,
     #[cfg(target_os = "linux")]
     pub tun_prompted: bool,
     pub theme: usize,
@@ -22,6 +24,8 @@ impl Default for DesktopPreferences {
         Self {
             silent: false,
             auto_launch: false,
+            file_logging: false,
+            log_file_limit: 7,
             #[cfg(target_os = "linux")]
             tun_prompted: false,
             theme: 0,

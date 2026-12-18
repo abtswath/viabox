@@ -451,6 +451,29 @@ async fn edit(jobs: &Sender<Command>, edit: impl FnOnce(&mut Profile) + Send + '
 }
 
 #[test]
+fn logging_is_opt_in_and_does_not_depend_on_window_visibility() {
+    let prefs: DesktopPreferences = serde_json::from_str("{}").unwrap();
+    assert!(!prefs.file_logging);
+    assert_eq!(prefs.log_file_limit, 7);
+    let custom: DesktopPreferences = serde_json::from_str(r#"{"log_file_limit":12}"#).unwrap();
+    assert_eq!(custom.log_file_limit, 12);
+    let unlimited: DesktopPreferences = serde_json::from_str(r#"{"log_file_limit":0}"#).unwrap();
+    assert_eq!(unlimited.log_file_limit, 0);
+    assert!(serde_json::from_str::<DesktopPreferences>(r#"{"log_file_limit":-1}"#).is_err());
+
+    let mut streams = Streams::default();
+    assert!(!streams.wants_logs());
+    streams.file_logging = true;
+    for route in [Some("/logs"), Some("/connections"), None] {
+        streams.switch(route);
+        assert!(streams.wants_logs());
+    }
+
+    streams.file_logging = false;
+    assert!(!streams.wants_logs());
+}
+
+#[test]
 fn returning_to_a_page_does_not_accept_old_stream_messages() {
     let mut visible = Streams::default();
     assert!(visible.switch(Some("/connections")));

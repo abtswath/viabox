@@ -88,7 +88,11 @@ pub fn run(resume_tun: bool) {
                 v.connection_rows.clear();
                 v.connections_by_id.clear();
             });
-            crate::state::logs(cx).update(cx, |v, _| v.logs.clear());
+            crate::state::logs(cx).update(cx, |v, _| {
+                if v.file.is_none() {
+                    v.logs.clear();
+                }
+            });
             crate::state::runtime(cx).update(cx, |v, _| v.samples.clear());
             #[cfg(not(any(windows, target_os = "linux")))]
             quit(cx);

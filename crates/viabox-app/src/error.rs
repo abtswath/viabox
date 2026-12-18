@@ -266,10 +266,11 @@ impl From<tokio::task::JoinError> for AppError {
 
 pub(crate) fn redact(text: &str) -> String {
     static SECRETS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?i)\b(?:authorization|proxy-authorization|cookie|set-cookie|password|passwd|(?:api[_-]?)?secret|api[_-]?key|(?:refresh[_-]?)?token|uuid|private[_-]?key|access[_-]?token)["']?\s*[:=]|\bbearer\s+"#).unwrap()
+        Regex::new(r#"(?i)\b(?:authorization|proxy-authorization|cookie|set-cookie|password|passwd|username|(?:api[_-]?)?secret|api[_-]?key|(?:refresh[_-]?)?token|uuid|private[_-]?key|access[_-]?token)["']?\s*[:=]|\b(?:bearer|basic)\s+\S+|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b"#).unwrap()
     });
-    static URL: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"(?i)\b[a-z][a-z0-9+.-]*://[^\s"']+"#).unwrap());
+    static URL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)\b[a-z][a-z0-9+.-]*(?:://|:\\/\\/|%3a%2f%2f)[^\s"']+"#).unwrap()
+    });
     text.lines()
         .map(|line| {
             if SECRETS.is_match(line) {
@@ -285,6 +286,18 @@ pub(crate) fn redact(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encoded_urls_and_unlabelled_credentials_are_redacted() {
+        for value in [
+            r"https:\/\/example.invalid\/private",
+            "https%3A%2F%2Fexample.invalid%2Fprivate",
+            "Basic abc123==",
+            "12345678-1234-1234-1234-123456789abc",
+        ] {
+            assert!(matches!(redact(value).as_str(), "[redacted]" | "[url]"));
+        }
+    }
 
     #[test]
     fn diagnostics_hide_credentials_and_toasts_do_not_show_raw_errors() {

@@ -132,6 +132,7 @@ pub struct ConnectionState {
 #[derive(Default)]
 pub struct LogState {
     pub logs: VecDeque<LogEntry>,
+    pub(crate) file: Option<async_channel::Sender<crate::backend::file_logs::Record>>,
     log_sequence: Id,
     pub level: Level,
 }

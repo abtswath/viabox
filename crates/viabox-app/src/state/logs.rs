@@ -26,13 +26,19 @@ impl LogState {
             self.logs.pop_front();
         }
         self.log_sequence += 1;
-        self.logs.push_back(LogEntry {
+        let entry = LogEntry {
             id: self.log_sequence,
             time: Local::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string(),
             engine,
             level,
             text: crate::error::redact(&text.into()),
-        });
+        };
+
+        if let Some(file) = &self.file {
+            let _ = file.try_send(crate::backend::file_logs::Record::Line(entry.clone()));
+        }
+
+        self.logs.push_back(entry);
     }
 
     pub(crate) fn receive_logs(&mut self, logs: Log) {

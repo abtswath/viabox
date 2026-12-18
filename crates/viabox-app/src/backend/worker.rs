@@ -19,7 +19,8 @@ pub(super) async fn run(
     timers.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     let mut telemetry = JoinSet::new();
-    let mut observed = None;
+    let mut log_stream = JoinSet::new();
+    let mut observed: Option<(Option<String>, Streams)> = None;
     let mut engine_exit = None::<watch::Receiver<Option<sing_box::EngineExit>>>;
     let mut displayed = None;
     let mut scheduler = Scheduler::new(core, days);
@@ -72,6 +73,14 @@ pub(super) async fn run(
         let visible = *visibility.borrow_and_update();
         if observed.as_ref() != Some(&(epoch.clone(), visible)) {
             let new_engine = observed.as_ref().is_none_or(|(before, _)| *before != epoch);
+            let refresh_logs = new_engine
+                || observed
+                    .as_ref()
+                    .is_none_or(|(_, before)| !before.file_logging || !visible.file_logging);
+            if refresh_logs {
+                log_stream.abort_all();
+            }
+
             telemetry.abort_all();
             if new_engine {
                 engine_exit = epoch.as_ref().and_then(|_| core.engine_exit());
@@ -81,6 +90,7 @@ pub(super) async fn run(
             {
                 subscribe(
                     &mut telemetry,
+                    refresh_logs.then_some(&mut log_stream),
                     api,
                     core.connection_view().ok(),
                     events.clone(),
@@ -149,6 +159,7 @@ pub(super) async fn run(
             }
             _ = timers.tick() => scheduler.due(core, &events).await,
             _ = telemetry.join_next(), if !telemetry.is_empty() => {}
+            _ = log_stream.join_next(), if !log_stream.is_empty() => {}
         }
     }
 
@@ -161,6 +172,7 @@ pub(super) async fn run(
 
     drop(scheduler);
     telemetry.abort_all();
+    log_stream.abort_all();
     if let Err(error) = core.stop().await {
         eprintln!("sing-box shutdown: {error}");
     }

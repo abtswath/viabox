@@ -27,8 +27,11 @@ pub(super) enum Event {
 
 pub(super) fn receive_event(event: Event, cx: &mut App) {
     let event = if let Event::Live(epoch, streams, event) = event {
+        let current = *cx.global::<Backend>().visible.borrow();
+        let background_log =
+            matches!(&*event, Event::Logs(_)) && streams.file_logging && current.file_logging;
         if model(cx).read(cx).engine_epoch.as_ref() != Some(&epoch)
-            || *cx.global::<Backend>().visible.borrow() != streams
+            || (current != streams && !background_log)
         {
             return;
         }
