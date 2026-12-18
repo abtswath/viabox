@@ -321,12 +321,20 @@ fn file_picker(path: &Entity<String>, cx: &App) -> Button {
                                     cx.notify();
                                 });
                             } else {
-                                toast(window, cx, Err(tr("ui.invalid_path").into()));
+                                NOTIFICATIONS.notify(Validation {
+                                    cx,
+                                    window: window.window_handle(),
+                                    text: tr("ui.invalid_path").into(),
+                                });
                             }
                         }
                     }
                     Ok(Ok(None)) => {}
-                    _ => toast(window, cx, Err(tr("ui.dialog_failed").into())),
+                    _ => NOTIFICATIONS.notify(Validation {
+                        cx,
+                        window: window.window_handle(),
+                        text: tr("ui.dialog_failed").into(),
+                    }),
                 });
             })
             .detach();
@@ -512,7 +520,11 @@ pub fn edit_dialog_with_submit(
                             cx.notify();
                         });
                     } else {
-                        toast(window, cx, Err(error.message));
+                        NOTIFICATIONS.notify(Validation {
+                            cx,
+                            window: window.window_handle(),
+                            text: error.message,
+                        });
                     }
 
                     false
@@ -532,7 +544,11 @@ pub fn edit_dialog_with_submit(
                                     window.close_dialog_by_id(id, cx);
                                 }
                                 if let Err(error) = result {
-                                    show_failure(window, cx, error);
+                                    NOTIFICATIONS.notify(Failure {
+                                        cx,
+                                        window: Some(window.window_handle()),
+                                        error,
+                                    });
                                 }
                                 window.refresh();
                             });

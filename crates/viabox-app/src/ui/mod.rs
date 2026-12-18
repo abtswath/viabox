@@ -1,4 +1,5 @@
-use crate::{i18n::tr, state::Level};
+use crate::i18n::tr;
+use crate::notifications::{Failure, NOTIFICATIONS, Validation};
 use std::{cell::Cell, cmp::Ordering, rc::Rc};
 
 use gpui_kit::{
@@ -18,7 +19,6 @@ use gpui_kit::{
         h_flex,
         input::{Input, InputState, Textarea, TextareaState},
         menu::{DropdownMenu, PopupMenuItem},
-        notification::Notification,
         searchable_list::SearchableListItem,
         select::{SearchableVec, Select, SelectState},
         tooltip::Tooltip,
@@ -45,29 +45,6 @@ pub fn subtle(text: impl Into<SharedString>, cx: &App) -> Div {
         .text_sm()
         .text_color(cx.theme().muted_foreground)
         .child(text.into())
-}
-
-pub fn toast(window: &mut Window, cx: &mut App, result: Result<(), String>) {
-    if let Err(message) = result {
-        notify(window, cx, Level::Error, message);
-    }
-}
-
-pub(crate) fn notify(window: &mut Window, cx: &mut App, level: Level, message: String) {
-    let notification = match level {
-        Level::Error => Notification::error(message),
-        Level::Warn => Notification::warning(message),
-        _ => Notification::success(message),
-    };
-    window.push_notification(notification.autohide(true), cx);
-}
-
-pub(crate) fn show_failure(window: &mut Window, cx: &mut App, failure: crate::error::AppError) {
-    crate::state::logs(cx).update(cx, |model, cx| {
-        model.log(false, Level::Error, failure.diagnostic());
-        cx.notify();
-    });
-    notify(window, cx, Level::Error, failure.to_string());
 }
 
 pub(crate) fn after_input_blur(

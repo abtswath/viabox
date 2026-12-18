@@ -1,3 +1,4 @@
+use crate::notifications::{Failure, NOTIFICATIONS, Validation};
 use std::collections::HashSet;
 
 use crate::{
@@ -31,7 +32,7 @@ use crate::{
     state::{NodeTestState, bytes, change, model, try_change},
     ui::{
         DragPreview, Field, FormError, SortDirection, Value, action, cell, column, confirm_action,
-        edit_dialog, empty, header, page, pill, row, sort_delays, sort_header, toast,
+        edit_dialog, empty, header, page, pill, row, sort_delays, sort_header,
     },
 };
 
@@ -462,7 +463,11 @@ pub(super) fn test_button(
 
 pub(super) fn run_node_test(ids: &[Id], test: NodeTest, window: &mut Window, cx: &mut App) {
     if ids.is_empty() {
-        toast(window, cx, Err(tr("nodes.none").into()));
+        NOTIFICATIONS.notify(Validation {
+            cx,
+            window: window.window_handle(),
+            text: tr("nodes.none").into(),
+        });
         return;
     }
     let profile = model(cx).read(cx).profile.clone();
@@ -493,7 +498,7 @@ pub(super) fn run_node_test(ids: &[Id], test: NodeTest, window: &mut Window, cx:
             let handle = crate::state::tests(cx);
             let mut failures = Vec::new();
             let time = chrono::Local::now();
-            let outcome = handle.update(cx, |model, cx| {
+            let outcome: crate::backend::Result<()> = handle.update(cx, |model, cx| {
                 model.finish_node_test(test, &ids);
                 cx.notify();
                 let current = crate::state::model(cx).read(cx);
@@ -531,7 +536,11 @@ pub(super) fn run_node_test(ids: &[Id], test: NodeTest, window: &mut Window, cx:
                 Ok(())
             });
             if let Err(error) = outcome {
-                return crate::backend::report(cx, Some(window), error);
+                return NOTIFICATIONS.notify(Failure {
+                    cx,
+                    window: Some(window),
+                    error,
+                });
             }
             let error = match failures.len() {
                 0 => return,
@@ -544,7 +553,11 @@ pub(super) fn run_node_test(ids: &[Id], test: NodeTest, window: &mut Window, cx:
                     crate::error::AppError::batch("nodes.failed", count, details)
                 }
             };
-            crate::backend::report(cx, Some(window), error);
+            NOTIFICATIONS.notify(Failure {
+                cx,
+                window: Some(window),
+                error,
+            });
         });
     })
     .detach();

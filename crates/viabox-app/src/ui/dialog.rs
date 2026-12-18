@@ -21,7 +21,13 @@ pub fn confirm_action(
             .on_ok(move |_, window, cx| {
                 let result = confirm(cx);
                 let close = result.is_ok();
-                toast(window, cx, result);
+                if let Err(error) = result {
+                    NOTIFICATIONS.notify(Validation {
+                        cx,
+                        window: window.window_handle(),
+                        text: error,
+                    });
+                }
                 close
             })
     });

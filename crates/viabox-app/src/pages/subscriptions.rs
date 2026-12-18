@@ -1,3 +1,4 @@
+use crate::notifications::{Completed, NOTIFICATIONS, SubscriptionWarning};
 use crate::{i18n::tr, pages::navigate};
 use gpui_kit::{
     Anchor, App, Context, InteractiveElement, IntoElement, ParentElement, Render,
@@ -483,22 +484,22 @@ fn source_form(id: Option<Id>, window: &mut Window, cx: &mut App) {
                 let skipped = response.await?;
                 cx.update(|cx| {
                     let _ = owner.update(cx, |_, window, cx| {
-                        use crate::state::Level;
                         if skipped > 0 {
-                            crate::ui::notify(
-                                window,
+                            NOTIFICATIONS.notify(SubscriptionWarning {
                                 cx,
-                                Level::Warn,
-                                rust_i18n::t!("subscriptions.skipped", count = skipped)
-                                    .into_owned(),
-                            );
+                                window: Some(window.window_handle()),
+                                error: crate::error::AppError::batch(
+                                    "subscriptions.skipped",
+                                    skipped,
+                                    vec![],
+                                ),
+                            });
                         } else {
-                            crate::ui::notify(
-                                window,
+                            NOTIFICATIONS.notify(Completed {
                                 cx,
-                                Level::Info,
-                                tr("subscriptions.success").to_owned(),
-                            );
+                                window: Some(window.window_handle()),
+                                text: tr("subscriptions.success"),
+                            });
                         }
                     });
                 });

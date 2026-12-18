@@ -1,3 +1,4 @@
+use crate::notifications::{Failure, NOTIFICATIONS};
 use std::{collections::HashMap, time::Duration};
 
 use gpui_kit::{
@@ -67,7 +68,11 @@ pub(super) trait MemberList: Sized + 'static {
                     }
                     Err(error) if !usage.failed => {
                         usage.failed = true;
-                        backend::report(cx, None, error);
+                        NOTIFICATIONS.notify(Failure {
+                            cx,
+                            window: None,
+                            error,
+                        });
                     }
                     Err(_) => {}
                 }

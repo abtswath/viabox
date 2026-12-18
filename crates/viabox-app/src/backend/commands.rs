@@ -67,7 +67,7 @@ pub(super) fn action(
     let response = request(cx, create);
     cx.spawn(async move |cx| {
         if let Err(error) = response.await {
-            cx.update(|cx| report(cx, window, error));
+            cx.update(|cx| NOTIFICATIONS.notify(Failure { cx, window, error }));
         }
     })
     .detach();
@@ -114,7 +114,11 @@ pub(crate) fn clear_logs(cx: &mut App) {
                 logs.logs.clear();
                 cx.notify();
             }),
-            Err(e) => report(cx, None, e),
+            Err(e) => NOTIFICATIONS.notify(Failure {
+                cx,
+                window: None,
+                error: e,
+            }),
         });
     })
     .detach();
@@ -142,7 +146,11 @@ pub(crate) fn refresh(
     route: Option<DownloadRoute>,
 ) {
     if ids.is_empty() {
-        report(cx, window, AppError::key("backend.nothing"));
+        NOTIFICATIONS.notify(Failure {
+            cx,
+            window,
+            error: AppError::key("backend.nothing"),
+        });
         return;
     }
 
@@ -152,7 +160,11 @@ pub(crate) fn refresh(
         .try_send(Command::Refresh(ids, route))
         .is_err()
     {
-        report(cx, window, AppError::key("backend.busy"));
+        NOTIFICATIONS.notify(Failure {
+            cx,
+            window,
+            error: AppError::key("backend.busy"),
+        });
     }
 }
 
@@ -163,7 +175,11 @@ pub(crate) fn refresh_rule(cx: &mut App, id: Id, window: AnyWindowHandle) {
         .try_send(Command::Rule(id))
         .is_err()
     {
-        report(cx, Some(window), AppError::key("backend.busy"));
+        NOTIFICATIONS.notify(Failure {
+            cx,
+            window: Some(window),
+            error: AppError::key("backend.busy"),
+        });
     }
 }
 
@@ -188,8 +204,16 @@ pub(crate) fn maintain(cx: &mut App, clear: bool) {
         }
         .await;
         cx.update(|cx| match result {
-            Err(e) => report(cx, None, e),
-            Ok(()) => feedback(cx, None, AppError::key("history.done"), Level::Info),
+            Err(e) => NOTIFICATIONS.notify(Failure {
+                cx,
+                window: None,
+                error: e,
+            }),
+            Ok(()) => NOTIFICATIONS.notify(Completed {
+                cx,
+                window: None,
+                text: crate::i18n::tr("history.done"),
+            }),
         });
     })
     .detach();
@@ -208,7 +232,11 @@ pub(crate) fn save(cx: &mut App) {
             v.save_failed = true;
             cx.notify();
         });
-        report(cx, None, AppError::key("backend.busy"));
+        NOTIFICATIONS.notify(Failure {
+            cx,
+            window: None,
+            error: AppError::key("backend.busy"),
+        });
     }
 }
 
@@ -256,7 +284,7 @@ impl Command {
             Self::ApplyPending => scheduler.leave(core),
             Self::Restart(tx) => {
                 scheduler.apply_when = None;
-                let _ = tx.try_send(apply(core).await);
+                let _ = tx.try_send(reapply(core).await);
             }
             #[cfg(target_os = "linux")]
             Self::TunAccess(change, tx) => {
@@ -271,7 +299,7 @@ impl Command {
                 draft.settings.tun_enabled = enable;
                 let result = async {
                     core.save_profile(draft)?;
-                    if let Err(e) = apply(core).await {
+                    if let Err(e) = reapply(core).await {
                         core.save_profile(previous)?;
                         return Err(e);
                     }

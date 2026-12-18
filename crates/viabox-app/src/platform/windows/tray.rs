@@ -14,9 +14,9 @@ use windows_sys::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Shell::{
-                DefSubclassProc, NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE,
-                NIM_SETVERSION, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
-                RemoveWindowSubclass, SetWindowSubclass, Shell_NotifyIconW,
+                DefSubclassProc, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_ERROR,
+                NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_SELECT, NOTIFYICON_VERSION_4,
+                NOTIFYICONDATAW, RemoveWindowSubclass, SetWindowSubclass, Shell_NotifyIconW,
             },
             WindowsAndMessaging::{
                 AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DestroyIcon,
@@ -82,6 +82,38 @@ pub(crate) fn ensure_registered(cx: &mut App) -> bool {
         cx.set_global(tray);
     }
     cx.global::<Tray>().0.register()
+}
+
+pub(crate) fn notify(cx: &mut App, message: &str) -> bool {
+    if !ensure_registered(cx) {
+        return false;
+    }
+
+    let mut data = cx.global::<Tray>().0.icon_data();
+    data.uFlags = NIF_INFO;
+    data.dwInfoFlags = NIIF_ERROR;
+    data.szInfoTitle = notification_text("ViaBox");
+    data.szInfo = notification_text(message);
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) != 0 }
+}
+
+fn notification_text<const N: usize>(text: &str) -> [u16; N] {
+    let mut buffer = [0; N];
+    let mut end = 0;
+    for ch in text.chars() {
+        if end + ch.len_utf16() >= N {
+            break;
+        }
+
+        end += ch.encode_utf16(&mut buffer[end..]).len();
+    }
+    buffer
+}
+
+#[test]
+fn notification_text_keeps_whole_characters_and_a_terminator() {
+    assert_eq!(notification_text::<3>("A🚀"), [65, 0, 0]);
+    assert_eq!(notification_text::<4>("A🚀B"), [65, 0xd83d, 0xde80, 0]);
 }
 
 enum TrayAction {

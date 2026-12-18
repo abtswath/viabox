@@ -1,4 +1,5 @@
 use crate::error::AppError;
+use crate::notifications::{Completed, EngineFailure, Failure, NOTIFICATIONS, SubscriptionWarning};
 use std::{
     collections::HashMap,
     env, fs,
@@ -23,12 +24,9 @@ use viabox_core::{
     sing_box::{self, ApiClient, Groups, Log, OutboundList, Status},
 };
 
-use crate::{
-    state::{
-        DesktopPreferences, EngineStatus, Level, OutboundMode, ProfileState, RuleSetDownload,
-        SubscriptionUpdate, group_member, model,
-    },
-    ui::notify,
+use crate::state::{
+    DesktopPreferences, EngineStatus, OutboundMode, ProfileState, RuleSetDownload,
+    SubscriptionUpdate, group_member, model,
 };
 
 pub(crate) type Result<T> = std::result::Result<T, AppError>;
@@ -285,7 +283,11 @@ impl Worker {
                         state.tun_authorized = Some(saved);
                         cx.notify();
                     }),
-                    Err(error) => report(cx, None, error),
+                    Err(error) => NOTIFICATIONS.notify(Failure {
+                        cx,
+                        window: None,
+                        error,
+                    }),
                 });
             })
             .detach();
@@ -338,7 +340,11 @@ pub(crate) fn edit_desktop(cx: &mut App, edit: impl FnOnce(&mut DesktopPreferenc
                         cx.notify();
                     }
                 });
-                report(cx, None, error.context("error.save"));
+                NOTIFICATIONS.notify(Failure {
+                    cx,
+                    window: None,
+                    error: error.context("error.save"),
+                });
             });
         }
     })
@@ -361,7 +367,11 @@ pub(crate) fn set_auto_launch(cx: &mut App, enabled: bool) {
         let result = task.await;
         cx.update(|cx| match result {
             Ok(()) => edit_desktop(cx, |d| d.auto_launch = enabled),
-            Err(e) => report(cx, window, e),
+            Err(e) => NOTIFICATIONS.notify(Failure {
+                cx,
+                window,
+                error: e,
+            }),
         });
     })
     .detach();
@@ -386,11 +396,26 @@ pub(crate) fn restart(cx: &mut App, window: Option<AnyWindowHandle>) {
                 cx.notify();
             });
             if let Err(message) = result {
-                report(cx, window, message);
+                apply_failure(cx, window, message);
             }
         });
     })
     .detach();
+}
+
+fn apply_failure(cx: &mut App, window: Option<AnyWindowHandle>, error: AppError) {
+    if error.is_start_failure() {
+        NOTIFICATIONS.notify(EngineFailure::new(cx, error));
+    } else {
+        NOTIFICATIONS.notify(Failure { cx, window, error });
+    }
+}
+
+async fn reapply(core: &mut Core) -> Result<()> {
+    match apply(core).await {
+        Err(error) if core.engine_info().is_none() => Err(error.start_failed()),
+        result => result,
+    }
 }
 
 async fn apply(core: &mut Core) -> Result<()> {
@@ -436,11 +461,11 @@ pub(crate) fn tun(cx: &mut App, window: &mut Window, enable: bool) {
                 return;
             }
             Err(error) => {
-                report(
+                NOTIFICATIONS.notify(Failure {
                     cx,
-                    Some(window.window_handle()),
-                    AppError::cause("backend.tun_check", error),
-                );
+                    window: Some(window.window_handle()),
+                    error: AppError::cause("backend.tun_check", error),
+                });
                 return;
             }
         }
@@ -464,7 +489,7 @@ pub(crate) fn change_tun(cx: &mut App, window: AnyWindowHandle, enable: bool) {
                 cx.notify();
             });
             if let Err(error) = result {
-                report(cx, Some(window), error);
+                apply_failure(cx, Some(window), error);
                 return;
             }
             #[cfg(target_os = "linux")]
@@ -502,7 +527,7 @@ pub(crate) fn set_tun_access(cx: &mut App, enable: bool, start: Option<AnyWindow
                 cx.notify();
             });
             if let Err(error) = result {
-                report(cx, window, error);
+                NOTIFICATIONS.notify(Failure { cx, window, error });
                 return;
             }
             let message = if enable {
@@ -510,7 +535,11 @@ pub(crate) fn set_tun_access(cx: &mut App, enable: bool, start: Option<AnyWindow
             } else {
                 "backend.tun_revoked"
             };
-            feedback(cx, window, AppError::key(message), Level::Info);
+            NOTIFICATIONS.notify(Completed {
+                cx,
+                window,
+                text: crate::i18n::tr(message),
+            });
             if let Some(window) = start {
                 change_tun(cx, window, true);
             }
@@ -527,27 +556,6 @@ fn check_tun_privileges() -> Result<()> {
         return Err(AppError::key("backend.tun_admin"));
     }
     Ok(())
-}
-
-pub(crate) fn report(cx: &mut App, window: Option<AnyWindowHandle>, message: AppError) {
-    feedback(cx, window, message, Level::Error);
-}
-
-pub(crate) fn feedback(
-    cx: &mut App,
-    window: Option<AnyWindowHandle>,
-    message: AppError,
-    level: Level,
-) {
-    logs(cx).update(cx, |model, cx| {
-        model.log(false, level, message.diagnostic());
-        cx.notify();
-    });
-    if let Some(handle) = window.or_else(|| cx.active_window()) {
-        let _ = handle.update(cx, |_, window, cx| {
-            notify(window, cx, level, message.to_string())
-        });
-    }
 }
 
 mod worker;

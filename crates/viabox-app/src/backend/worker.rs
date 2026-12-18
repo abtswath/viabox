@@ -41,7 +41,7 @@ pub(super) async fn run(
                 biased;
                 _ = quit.recv() => break,
                 result = start_engine(core, startup_tun.take(), &events) => {
-                    result.err().map(|error| error.context("backend.start_failed"))
+                    result.err().map(AppError::start_failed)
                 }
             };
         }
@@ -55,10 +55,7 @@ pub(super) async fn run(
                 startup_failure.take().or_else(|| {
                     let exit = engine_exit.as_ref()?.borrow();
                     let exit = exit.as_ref()?;
-                    if exit.success {
-                        return None;
-                    }
-                    Some(AppError::exit(exit.code, exit.message.as_deref()))
+                    unexpected_exit(exit)
                 })
             } else {
                 None
@@ -137,7 +134,7 @@ pub(super) async fn run(
                 let result = tokio::select! {
                     biased;
                     _ = quit.recv() => break,
-                    result = apply(core) => result,
+                    result = reapply(core) => result,
                 };
                 tokio::select! {
                     biased;
@@ -169,6 +166,14 @@ pub(super) async fn run(
     }
 }
 
+pub(super) fn unexpected_exit(exit: &sing_box::EngineExit) -> Option<AppError> {
+    if exit.requested {
+        return None;
+    }
+
+    Some(AppError::exit(exit.code, exit.message.as_deref()))
+}
+
 pub(super) async fn start_engine(
     core: &mut Core,
     startup_tun: Option<TunSettings>,
@@ -191,11 +196,19 @@ pub(super) async fn start_engine(
     match enabled {
         Ok(()) => Ok(()),
         Err(failure) => {
-            let _ = events.try_send(Event::Error(failure.context("backend.tun_failed")));
+            let failure = failure.context("backend.tun_failed");
             if core.profile().settings.tun_enabled {
                 core.save_profile(previous).map_err(error)?;
             }
-            apply(core).await
+
+            let fallback = apply(core).await;
+            let event = if fallback.is_ok() {
+                Event::Error(failure)
+            } else {
+                Event::Diagnostic(failure)
+            };
+            let _ = events.send(event).await;
+            fallback
         }
     }
 }

@@ -22,6 +22,7 @@ pub(super) enum Event {
     SubscriptionWarning(AppError),
     RuleSetUpdated(viabox_core::RuleSet, Option<Result<i64>>),
     Error(AppError),
+    Diagnostic(AppError),
 }
 
 pub(super) fn receive_event(event: Event, cx: &mut App) {
@@ -54,7 +55,11 @@ pub(super) fn receive_event(event: Event, cx: &mut App) {
                     cx.notify();
                 }
             });
-            report(cx, None, e);
+            NOTIFICATIONS.notify(Failure {
+                cx,
+                window: None,
+                error: e,
+            });
             return;
         }
         Event::Status(data) => {
@@ -79,11 +84,26 @@ pub(super) fn receive_event(event: Event, cx: &mut App) {
             return;
         }
         Event::SubscriptionWarning(e) => {
-            feedback(cx, None, e, Level::Warn);
+            NOTIFICATIONS.notify(SubscriptionWarning {
+                cx,
+                window: None,
+                error: e,
+            });
+            return;
+        }
+        Event::Diagnostic(error) => {
+            logs(cx).update(cx, |state, cx| {
+                state.log(false, crate::state::Level::Error, error.diagnostic());
+                cx.notify();
+            });
             return;
         }
         Event::Error(error) => {
-            report(cx, None, error);
+            NOTIFICATIONS.notify(Failure {
+                cx,
+                window: None,
+                error,
+            });
             return;
         }
         Event::AutoApplyFinished(result) => {
@@ -92,7 +112,15 @@ pub(super) fn receive_event(event: Event, cx: &mut App) {
                 cx.notify();
             });
             if let Err(error) = result {
-                report(cx, None, error.context("backend.apply_failed"));
+                if error.is_start_failure() {
+                    NOTIFICATIONS.notify(EngineFailure::new(cx, error));
+                } else {
+                    NOTIFICATIONS.notify(Failure {
+                        cx,
+                        window: None,
+                        error: error.context("backend.apply_failed"),
+                    });
+                }
             }
             return;
         }
@@ -215,7 +243,7 @@ pub(super) fn receive_event(event: Event, cx: &mut App) {
         cx.notify();
     });
 
-    if let Some(failure) = failure {
-        report(cx, None, failure);
+    if let Some(error) = failure {
+        NOTIFICATIONS.notify(EngineFailure::new(cx, error));
     }
 }

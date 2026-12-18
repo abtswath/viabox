@@ -1,5 +1,7 @@
 use crate::i18n::tr;
 #[cfg(windows)]
+use crate::notifications::{Failure, NOTIFICATIONS};
+#[cfg(windows)]
 use crate::state::model;
 use crate::{
     backend::{self, Backend},
@@ -210,11 +212,11 @@ fn restart_for_tun(window: AnyWindowHandle, cx: &mut App) {
         })
     {
         finish_tun_elevation(cx);
-        backend::report(
+        NOTIFICATIONS.notify(Failure {
             cx,
-            Some(window),
-            crate::error::AppError::cause("app.request_failed", error),
-        );
+            window: Some(window),
+            error: crate::error::AppError::cause("app.request_failed", error),
+        });
         return;
     }
     cx.spawn(async move |cx| {
@@ -228,11 +230,11 @@ fn restart_for_tun(window: AnyWindowHandle, cx: &mut App) {
             Ok(false) => finish_tun_elevation(cx),
             Err(error) => {
                 finish_tun_elevation(cx);
-                backend::report(
+                NOTIFICATIONS.notify(Failure {
                     cx,
-                    Some(window),
-                    crate::error::AppError::cause("app.restart_failed", error),
-                )
+                    window: Some(window),
+                    error: crate::error::AppError::cause("app.restart_failed", error),
+                })
             }
         });
     })

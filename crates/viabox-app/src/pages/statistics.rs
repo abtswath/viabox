@@ -1,3 +1,4 @@
+use crate::notifications::{Failure, NOTIFICATIONS};
 use std::{sync::Arc, time::Duration};
 
 use crate::{
@@ -137,7 +138,11 @@ impl StatisticsPage {
                     Ok(report) => view.snapshot = Some(Arc::new(report)),
                     Err(error) => {
                         view.stats_failed = true;
-                        crate::backend::report(cx, None, error);
+                        NOTIFICATIONS.notify(Failure {
+                            cx,
+                            window: None,
+                            error,
+                        });
                     }
                 }
                 cx.notify();
@@ -778,11 +783,13 @@ impl Details {
                     }
                     Err(error) => {
                         view.failed = true;
-                        crate::backend::report(
+                        NOTIFICATIONS.notify(Failure {
                             cx,
-                            None,
-                            viabox_core::CoreError::Statistics(error).into(),
-                        );
+                            window: None,
+                            error: crate::error::AppError::from(
+                                viabox_core::CoreError::Statistics(error),
+                            ),
+                        });
                     }
                 }
                 cx.notify();

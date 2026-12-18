@@ -16,6 +16,7 @@ enum Message {
     Http(u16),
     Json(usize, usize),
     Exit(i32),
+    StartFailed(Box<Message>),
     Count(&'static str, usize),
     Apply(Box<Message>, &'static str),
     Context(&'static str, Box<Message>),
@@ -29,6 +30,12 @@ impl Message {
             Self::Http(status) => t!("error.http", status = status).into_owned(),
             Self::Json(line, column) => t!("error.json", line = line, column = column).into_owned(),
             Self::Exit(code) => t!("backend.exit_code", code = code).into_owned(),
+            Self::StartFailed(reason) => t!(
+                "error.context",
+                action = tr("backend.start_failed"),
+                reason = reason.render()
+            )
+            .into_owned(),
             Self::Count(key, count) => t!(*key, count = count).into_owned(),
             Self::Apply(reason, key) => t!(*key, reason = reason.render()).into_owned(),
             Self::Context(action, reason) => t!(
@@ -185,6 +192,15 @@ impl AppError {
                 .unwrap_or(Message::Key("backend.unexpected_exit")),
             detail.unwrap_or_default(),
         )
+    }
+
+    pub fn start_failed(mut self) -> Self {
+        self.message = Message::StartFailed(Box::new(self.message));
+        self
+    }
+
+    pub fn is_start_failure(&self) -> bool {
+        matches!(self.message, Message::StartFailed(_))
     }
 
     pub fn batch(key: &'static str, count: usize, details: Vec<String>) -> Self {

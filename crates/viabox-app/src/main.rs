@@ -20,6 +20,7 @@ mod layout;
 #[cfg(target_os = "linux")]
 #[path = "platform/linux/linux_tray.rs"]
 mod linux_tray;
+mod notifications;
 mod pages;
 mod preferences;
 mod router;

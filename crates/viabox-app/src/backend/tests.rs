@@ -60,6 +60,47 @@ async fn missing_bundled_engine_reports_a_specific_error() {
         failure.to_string(),
         crate::i18n::tr("backend.engine_missing")
     );
+    let restart = reapply(&mut core).await.unwrap_err();
+    assert!(restart.is_start_failure());
+    assert!(restart.to_string().contains(&failure.to_string()));
+}
+
+#[test]
+fn only_requested_exits_are_quiet() {
+    for code in [Some(0), Some(1), None] {
+        let mut exit = sing_box::EngineExit {
+            code,
+            requested: false,
+            success: code == Some(0),
+            message: Some("engine stopped".into()),
+        };
+        let error = worker::unexpected_exit(&exit).unwrap();
+        assert!(!error.is_start_failure());
+        assert!(error.diagnostic().contains("engine stopped"));
+
+        exit.requested = true;
+        assert!(worker::unexpected_exit(&exit).is_none());
+    }
+}
+
+#[tokio::test]
+async fn failed_start_keeps_an_already_enabled_tun_preference() {
+    let data = tempfile::tempdir().unwrap();
+    let options = CoreOptions {
+        data_dir: data.path().into(),
+        sing_box: data.path().join("missing-sing-box"),
+    };
+    let mut core = Core::open(options.clone()).unwrap();
+    let mut profile = core.profile().clone();
+    profile.settings.tun_enabled = true;
+    core.save_profile(profile).unwrap();
+    let (send, events) = async_channel::bounded(1);
+
+    assert!(start_engine(&mut core, None, &send).await.is_err());
+    assert!(events.is_empty());
+
+    drop(core);
+    assert!(Core::open(options).unwrap().profile().settings.tun_enabled);
 }
 
 #[tokio::test]
@@ -77,7 +118,7 @@ async fn failed_tun_start_restores_the_saved_profile() {
             .is_err()
     );
     assert!(
-        matches!(events.try_recv(), Ok(Event::Error(message)) if message.to_string().starts_with(crate::i18n::tr("backend.tun_failed")))
+        matches!(events.try_recv(), Ok(Event::Diagnostic(message)) if message.to_string().starts_with(crate::i18n::tr("backend.tun_failed")))
     );
     drop(core);
     let reopened = Core::open(options).unwrap();

@@ -1,4 +1,5 @@
 use crate::i18n::tr;
+use crate::notifications::{Failure, NOTIFICATIONS, Validation};
 use std::{cmp::Reverse, net::Ipv4Addr};
 
 use super::{matched_rule, navigate};
@@ -9,10 +10,7 @@ use crate::{
     state::{
         Connection, EngineStatus, Outbound, OutboundMode, ProfileState, bytes, model, try_change,
     },
-    ui::{
-        Field, action, cell, column, edit_dialog, empty, gradient, icon_tile, page, panel, row,
-        toast,
-    },
+    ui::{Field, action, cell, column, edit_dialog, empty, gradient, icon_tile, page, panel, row},
 };
 use gpui_kit::{
     Anchor, AnyWindowHandle, App, Context, Div, Hsla, InteractiveElement, IntoElement,
@@ -112,7 +110,13 @@ impl IpLookup {
                 })
                 .unwrap_or(false);
             if current && let (Some(window), Some(error)) = (window, error) {
-                cx.update(|cx| backend::report(cx, Some(window), error));
+                cx.update(|cx| {
+                    NOTIFICATIONS.notify(Failure {
+                        cx,
+                        window: Some(window),
+                        error,
+                    })
+                });
             }
         })
         .detach();
@@ -440,7 +444,13 @@ fn controls(state: &ProfileState, tests: &crate::state::NodeTestState, theme: &T
                                 .checked(target == state.fallback)
                                 .on_click(move |_, window, cx| {
                                     let result = try_change(cx, |model| model.set_fallback(target));
-                                    toast(window, cx, result);
+                                    if let Err(error) = result {
+                                        NOTIFICATIONS.notify(Validation {
+                                            cx,
+                                            window: window.window_handle(),
+                                            text: error,
+                                        });
+                                    }
                                 }),
                         )
                     })
@@ -639,7 +649,11 @@ pub(crate) fn set_outbound_mode(mode: OutboundMode, window: &mut Window, cx: &mu
 
     let group_ids: Vec<_> = state.groups.iter().map(|group| group.id).collect();
     if group_ids.is_empty() {
-        toast(window, cx, Err(tr("dashboard.create_first").into()));
+        NOTIFICATIONS.notify(Validation {
+            cx,
+            window: window.window_handle(),
+            text: tr("dashboard.create_first").into(),
+        });
         return;
     }
     let group_names = state

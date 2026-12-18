@@ -72,6 +72,7 @@ pub struct StartPermissions {
 pub struct EngineExit {
     pub code: Option<i32>,
     pub success: bool,
+    pub requested: bool,
     pub message: Option<String>,
 }
 
@@ -445,14 +446,17 @@ impl Prepared {
         tokio::spawn(async move {
             #[cfg(windows)]
             let _job = job;
-            let result = supervise(child, stop_rx).await;
+            let mut requested = false;
+            let result = supervise(child, stop_rx, &mut requested).await;
             let mut exit = match result {
                 Ok(status) => EngineExit {
+                    requested,
                     code: status.code(),
                     success: status.success(),
                     message: None,
                 },
                 Err(error) => EngineExit {
+                    requested,
                     code: None,
                     success: false,
                     message: Some(error.to_string()),
@@ -585,10 +589,13 @@ fn bind_to_parent(command: &mut Command) {
 async fn supervise(
     mut child: Child,
     stop: oneshot::Receiver<()>,
+    requested: &mut bool,
 ) -> Result<ExitStatus, EngineError> {
     tokio::select! {
         result = child.wait() => Ok(result?),
         _ = stop => {
+            *requested = true;
+
             if let Err(error) = request_stop(&mut child) {
                 if let Some(status) = child.try_wait()? {
                     return Ok(status);

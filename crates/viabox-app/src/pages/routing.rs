@@ -1,4 +1,5 @@
 use crate::i18n::tr;
+use crate::notifications::{Failure, NOTIFICATIONS, Validation};
 use std::rc::Rc;
 
 use crate::{
@@ -9,7 +10,7 @@ use crate::{
     ui::{
         ChoiceState, DragPreview, EDIT_DIALOG_WIDTH, Field, FormError, action, cell, choice_state,
         column, combobox_check, confirm_action, detail_field, edit_dialog_with_submit, empty,
-        header, header_filter, page, panel, pill, reorder, row, tabs, toast,
+        header, header_filter, page, panel, pill, reorder, row, tabs,
     },
 };
 use gpui_kit::{
@@ -536,14 +537,14 @@ fn import_rules(window: &mut Window, cx: &mut App) {
             Ok(Ok(None)) => return,
             failure => {
                 let _ = window.update(cx, |_, window, cx| {
-                    crate::ui::show_failure(
-                        window,
+                    NOTIFICATIONS.notify(Failure {
                         cx,
-                        crate::error::AppError::cause(
+                        window: Some(window.window_handle()),
+                        error: crate::error::AppError::cause(
                             "routing.choose_failed",
                             format!("{failure:?}"),
                         ),
-                    );
+                    });
                 });
                 return;
             }
@@ -563,9 +564,19 @@ fn import_rules(window: &mut Window, cx: &mut App) {
         let _ = window.update(cx, |_, window, cx| match data {
             Ok(data) => {
                 let result = try_change(cx, |model| append_rules(model, &data));
-                toast(window, cx, result);
+                if let Err(error) = result {
+                    NOTIFICATIONS.notify(Validation {
+                        cx,
+                        window: window.window_handle(),
+                        text: error,
+                    });
+                }
             }
-            Err(error) => crate::ui::show_failure(window, cx, error),
+            Err(error) => NOTIFICATIONS.notify(Failure {
+                cx,
+                window: Some(window.window_handle()),
+                error,
+            }),
         });
     })
     .detach();
@@ -835,7 +846,11 @@ fn rule_form(id: Option<Id>, window: &mut Window, cx: &mut App) {
     let state = handle.read(cx);
     let original = state.rules.iter().find(|rule| Some(rule.id) == id).cloned();
     if id.is_some() && original.is_none() {
-        toast(window, cx, Err(tr("routing.deleted").into()));
+        NOTIFICATIONS.notify(Validation {
+            cx,
+            window: window.window_handle(),
+            text: tr("routing.deleted").into(),
+        });
         return;
     }
     let set_names: Vec<_> = state.rule_sets.iter().map(|set| set.name.clone()).collect();
@@ -935,7 +950,11 @@ fn rule_form(id: Option<Id>, window: &mut Window, cx: &mut App) {
                     false
                 }
                 Err(error) => {
-                    toast(window, cx, Err(error.message));
+                    NOTIFICATIONS.notify(Validation {
+                        cx,
+                        window: window.window_handle(),
+                        text: error.message,
+                    });
                     false
                 }
             }

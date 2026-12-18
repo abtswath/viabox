@@ -1,3 +1,4 @@
+use crate::notifications::{Failure, NOTIFICATIONS, Validation};
 use gpui_kit::Render;
 
 use crate::i18n::tr;
@@ -27,7 +28,7 @@ use crate::{
     layout::{CONTENT_MARGIN_REM, content_corners},
     preferences::{cidr, dns_endpoint, parse_hosts},
     state::{change, model, try_change},
-    ui::{page, subtle, toast},
+    ui::{page, subtle},
 };
 
 const TEXTAREA_HEIGHT: f32 = 144.;
@@ -351,7 +352,11 @@ fn parse(editor: &Entity<EditorState>, window: &mut Window, cx: &mut App) -> Opt
     match serde_json::from_str::<Value>(&text) {
         Ok(value) if value.is_object() => Some(value),
         Ok(_) => {
-            toast(window, cx, Err(tr("settings.json_object").into()));
+            NOTIFICATIONS.notify(Validation {
+                cx,
+                window: window.window_handle(),
+                text: tr("settings.json_object").into(),
+            });
             None
         }
         Err(error) => {
@@ -366,16 +371,16 @@ fn parse(editor: &Entity<EditorState>, window: &mut Window, cx: &mut App) -> Opt
             editor.update(cx, |editor, cx| {
                 editor.set_cursor_position(Position::new(line as u32, column as u32), window, cx);
             });
-            toast(
-                window,
+            NOTIFICATIONS.notify(Validation {
                 cx,
-                Err(rust_i18n::t!(
+                window: window.window_handle(),
+                text: rust_i18n::t!(
                     "settings.json_error",
                     line = error.line(),
                     column = error.column()
                 )
-                .into_owned()),
-            );
+                .into_owned(),
+            });
             None
         }
     }
@@ -1089,7 +1094,13 @@ fn save_text_setting(
     let updated = (result.is_ok() || blur)
         .then(|| get(&model(cx).read(cx).settings))
         .filter(|saved| saved != value);
-    toast(window, cx, result);
+    if let Err(error) = result {
+        NOTIFICATIONS.notify(Validation {
+            cx,
+            window: window.window_handle(),
+            text: error,
+        });
+    }
     updated
 }
 
@@ -1200,9 +1211,11 @@ impl SystemProxyBypassInput {
                 }
                 match result {
                     Ok(value) => field.accept(value, window, cx),
-                    Err(error) => {
-                        crate::ui::show_failure(window, cx, error.context("settings.bypass_read"))
-                    }
+                    Err(error) => NOTIFICATIONS.notify(Failure {
+                        cx,
+                        window: Some(window.window_handle()),
+                        error: error.context("settings.bypass_read"),
+                    }),
                 }
             });
         });
@@ -1224,7 +1237,11 @@ impl SystemProxyBypassInput {
                 match result {
                     Ok(value) => field.accept(value, window, cx),
                     Err(error) => {
-                        crate::ui::show_failure(window, cx, error.context("settings.bypass_save"));
+                        NOTIFICATIONS.notify(Failure {
+                            cx,
+                            window: Some(window.window_handle()),
+                            error: error.context("settings.bypass_save"),
+                        });
                         cx.notify();
                     }
                 }

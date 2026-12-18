@@ -31,6 +31,7 @@ use crate::{
 };
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 const ITEM_PATH: &str = "/StatusNotifierItem";
 const MENU_PATH: &str = "/MenuBar";
@@ -56,6 +57,28 @@ enum Event {
     Restart,
     Mode(OutboundMode),
     Quit,
+}
+
+pub(crate) async fn notify(message: &str) -> zbus::Result<()> {
+    let connection = zbus::Connection::session().await?;
+    let proxy = Proxy::new(
+        &connection,
+        NOTIFICATIONS,
+        "/org/freedesktop/Notifications",
+        NOTIFICATIONS,
+    )
+    .await?;
+    let actions: Vec<&str> = Vec::new();
+    let hints: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
+    proxy
+        .call::<_, _, u32>(
+            "Notify",
+            &(
+                "ViaBox", 0u32, "viabox", "ViaBox", message, actions, hints, -1i32,
+            ),
+        )
+        .await?;
+    Ok(())
 }
 
 pub(crate) fn start(cx: &mut App, silent: bool) {
