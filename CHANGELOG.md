@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2.3
+
+- Added alerts for sing-box startup failures and unexpected exits. Alerts appear in the app when focused and as system notifications otherwise.
+- Added optional daily log files with a configurable retention limit.
+- Fixed AppImage TUN startup when the desktop authentication agent is slow to start and prevented repeated prompts after cancellation.
+- Removed the manual traffic compaction button. Expired details are still summarized automatically.
+
 ## v0.2.2
 
 - Fixed a missing tray icon on GNOME when running the Linux AppImage.
