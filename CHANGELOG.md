@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2.4
+
+- Reduced traffic database size and improved multi-day report loading and scrolling.
+- Traffic history now uses hourly totals. Expired details are deleted automatically, while node and group lifetime totals are preserved.
+- Simplified traffic details by combining entries for the same destination and showing only traffic and share.
+- Fixed truncated row numbers in long traffic rankings.
+
 ## v0.2.3
 
 - Added alerts for sing-box startup failures and unexpected exits. Alerts appear in the app when focused and as system notifications otherwise.
