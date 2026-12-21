@@ -9,7 +9,8 @@ use crate::{
 use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
 use gpui_kit::{
     App, AppContext, Context, Div, Entity, Hsla, InteractiveElement, IntoElement, ParentElement,
-    Render, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    Render, StatefulInteractiveElement, Styled, Subscription, Task, UniformListScrollHandle,
+    Window,
     assets::IconName,
     base::StyledExt,
     component::{
@@ -20,11 +21,11 @@ use gpui_kit::{
         group_box::GroupBox,
         h_flex,
         input::{Input, InputEvent, InputState},
-        scroll::ScrollableElement,
+        scroll::Scrollbar,
         skeleton::Skeleton,
         v_flex,
     },
-    div, px, relative,
+    div, px, relative, uniform_list,
 };
 use viabox_core::stats::{Counters as Totals, Detail, Rank, RankBy, TrafficReport};
 
@@ -87,6 +88,8 @@ pub struct StatisticsPage {
     subscriptions: Vec<Subscription>,
     tab: usize,
     traffic_sort: Option<(TrafficSort, SortDirection)>,
+    rank_order: Arc<[usize]>,
+    rank_scroll: UniformListScrollHandle,
     visit: Option<u64>,
     range: (i64, i64),
     range_index: usize,
@@ -104,6 +107,8 @@ impl StatisticsPage {
             subscriptions: Vec::new(),
             tab: 0,
             traffic_sort: Some((TrafficSort::Share, SortDirection::Descending)),
+            rank_order: Arc::default(),
+            rank_scroll: UniformListScrollHandle::new(),
             visit: None,
             range: (day, day),
             range_index: 0,
@@ -112,6 +117,31 @@ impl StatisticsPage {
             stats_failed: false,
             request: 0,
         }
+    }
+
+    fn dimension(&self) -> RankBy {
+        [RankBy::Domain, RankBy::Node, RankBy::Rule, RankBy::Process][self.tab]
+    }
+
+    fn sort_ranks(&mut self) {
+        let Some(report) = &self.snapshot else {
+            return;
+        };
+
+        let ranks = report.ranks(self.dimension());
+        let (sort, direction) = self
+            .traffic_sort
+            .unwrap_or((TrafficSort::Share, SortDirection::Descending));
+        let mut order: Vec<_> = (0..ranks.len()).collect();
+        order.sort_by(|&left, &right| {
+            direction.apply(
+                sort.value(ranks[left].total)
+                    .cmp(&sort.value(ranks[right].total)),
+            )
+        });
+
+        self.rank_order = order.into();
+        self.rank_scroll = UniformListScrollHandle::new();
     }
 
     fn load_stats(&mut self, cx: &mut Context<Self>) {
@@ -135,7 +165,10 @@ impl StatisticsPage {
                     return;
                 }
                 match result {
-                    Ok(report) => view.snapshot = Some(Arc::new(report)),
+                    Ok(report) => {
+                        view.snapshot = Some(Arc::new(report));
+                        view.sort_ranks();
+                    }
                     Err(error) => {
                         view.stats_failed = true;
                         NOTIFICATIONS.notify(Failure {
@@ -275,18 +308,10 @@ impl Render for StatisticsPage {
                 )
                 .into_any_element();
         };
-        let totals = report.total;
         let tab = self.tab;
-        let dimension = [RankBy::Domain, RankBy::Node, RankBy::Rule, RankBy::Process][tab];
+        let digits = self.rank_order.len().max(1).ilog10() + 1;
+        let number_width = (20. + 9. * digits as f32).max(40.);
         let state = model(cx).read(cx);
-        let (sort, direction) = self
-            .traffic_sort
-            .unwrap_or((TrafficSort::Share, SortDirection::Descending));
-        let mut ranks: Vec<_> = report.ranks(dimension).iter().collect();
-        ranks.sort_by(|left, right| {
-            direction.apply(sort.value(left.total).cmp(&sort.value(right.total)))
-        });
-
         let rank_owner = owner.clone();
         let sort_column = |column: TrafficSort, label| {
             let owner = owner.clone();
@@ -302,6 +327,7 @@ impl Render for StatisticsPage {
                             .filter(|(sort, _)| *sort == column)
                             .map(|(_, direction)| direction);
                         view.traffic_sort = SortDirection::next(current).map(|next| (column, next));
+                        view.sort_ranks();
                         cx.notify();
                     });
                 },
@@ -320,6 +346,7 @@ impl Render for StatisticsPage {
             move |index, _, cx| {
                 let _ = rank_owner.update(cx, |view, cx| {
                     view.tab = index;
+                    view.sort_ranks();
                     cx.notify();
                 });
             },
@@ -346,7 +373,7 @@ impl Render for StatisticsPage {
                 .child(
                     header(theme)
                         .pr_5()
-                        .child(cell(40., "#"))
+                        .child(cell(number_width, "#"))
                         .child(column(
                             1.55,
                             [
@@ -374,114 +401,143 @@ impl Render for StatisticsPage {
                             sort_column(TrafficSort::Share, tr("statistics.share")),
                         )),
                 )
-                .child(
-                    v_flex()
-                        .id("traffic-rank")
-                        .flex_1()
-                        .min_h_0()
-                        .pr_2()
-                        .overflow_y_scrollbar()
-                        .children(ranks.iter().enumerate().map(|(index, rank)| {
-                            let name = rank_name(state, dimension, &rank.key);
-                            let outbound = rank_name(state, RankBy::Node, &rank.primary);
-                            let counts = rank.total;
-                            let share = if total(totals) == 0 {
-                                0.
-                            } else {
-                                total(counts) as f32 / total(totals) as f32
-                            };
-                            let selected = (*rank).clone();
-                            let snapshot = report.clone();
-
-                            let (height, label) = if dimension == RankBy::Process {
-                                let filename = process_name(&name).to_owned();
-                                let label = v_flex()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .child(truncated_text(filename).font_semibold())
-                                    .child(
-                                        truncated_text(name)
-                                            .text_xs()
-                                            .text_color(theme.muted_foreground),
-                                    );
-
-                                (54., label.into_any_element())
-                            } else {
-                                (42., truncated_text(name).font_semibold().into_any_element())
-                            };
-
-                            row(theme, format!("traffic-rank-{tab}-{}", rank.key), height)
-                                .cursor_pointer()
-                                .on_click(move |_, window, cx| {
-                                    open(snapshot.clone(), dimension, selected.clone(), window, cx);
-                                })
-                                .child(cell(
-                                    40.,
-                                    pill((index + 1).to_string(), None, theme.primary),
-                                ))
-                                .child(column(1.55, label))
-                                .child(column(
-                                    1.1,
-                                    pill(outbound, Some(IconName::Globe), theme.primary),
-                                ))
-                                .child(column(
-                                    0.93,
-                                    div()
-                                        .text_sm()
-                                        .child(format!("↑  {}", bytes(counts.upload))),
-                                ))
-                                .child(column(
-                                    0.93,
-                                    div()
-                                        .text_sm()
-                                        .child(format!("↓  {}", bytes(counts.download))),
-                                ))
-                                .child(column(
-                                    0.93,
-                                    div().font_semibold().child(bytes(total(counts))),
-                                ))
-                                .child(column(
-                                    1.3,
-                                    h_flex()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .h(px(8.))
-                                                .rounded_full()
-                                                .bg(theme.muted)
-                                                .child(
-                                                    div()
-                                                        .h_full()
-                                                        .w(relative(share))
-                                                        .rounded_full()
-                                                        .bg(gradient(
-                                                            theme.primary.opacity(0.5),
-                                                            theme.primary,
-                                                            90.,
-                                                        )),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .w(px(48.))
-                                                .flex_shrink_0()
-                                                .text_right()
-                                                .text_sm()
-                                                .text_color(theme.muted_foreground)
-                                                .child(format!("{:.1}%", share * 100.)),
-                                        ),
-                                ))
-                        }))
-                        .children(
-                            ranks
-                                .is_empty()
-                                .then(|| empty(tr("statistics.empty"), theme)),
-                        ),
-                ),
+                .child(self.rank_list(report.clone(), number_width, theme)),
         )
         .into_any_element()
     }
+}
+
+impl StatisticsPage {
+    fn rank_list(&self, report: Arc<TrafficReport>, number_width: f32, theme: &Theme) -> Div {
+        let list = v_flex().relative().flex_1().min_h_0().pr_2();
+
+        if self.rank_order.is_empty() {
+            return list.child(empty(tr("statistics.empty"), theme));
+        }
+
+        let dimension = self.dimension();
+        let order = self.rank_order.clone();
+        let rows = uniform_list("traffic-rank", order.len(), move |range, _, cx| {
+            let theme = cx.theme();
+            let state = model(cx).read(cx);
+            let ranks = report.ranks(dimension);
+            range
+                .map(|index| {
+                    rank_row(
+                        &report,
+                        dimension,
+                        index,
+                        number_width,
+                        &ranks[order[index]],
+                        state,
+                        theme,
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+
+        list.child(rows.size_full().track_scroll(&self.rank_scroll))
+            .child(Scrollbar::vertical(&self.rank_scroll).viewport_from_layout())
+    }
+}
+
+fn rank_row(
+    report: &Arc<TrafficReport>,
+    dimension: RankBy,
+    index: usize,
+    number_width: f32,
+    rank: &Rank,
+    state: &ProfileState,
+    theme: &Theme,
+) -> gpui_kit::Stateful<Div> {
+    let totals = report.total;
+    let name = rank_name(state, dimension, &rank.key);
+    let outbound = rank_name(state, RankBy::Node, &rank.primary);
+    let counts = rank.total;
+    let share = if total(totals) == 0 {
+        0.
+    } else {
+        total(counts) as f32 / total(totals) as f32
+    };
+    let selected = rank.clone();
+    let snapshot = report.clone();
+
+    let (height, label) = if dimension == RankBy::Process {
+        let filename = process_name(&name).to_owned();
+        let label = v_flex()
+            .min_w_0()
+            .flex_1()
+            .child(truncated_text(filename).font_semibold())
+            .child(
+                truncated_text(name)
+                    .text_xs()
+                    .text_color(theme.muted_foreground),
+            );
+
+        (54., label.into_any_element())
+    } else {
+        (42., truncated_text(name).font_semibold().into_any_element())
+    };
+
+    row(theme, ("traffic-rank-row", index), height)
+        .w_full()
+        .cursor_pointer()
+        .on_click(move |_, window, cx| {
+            open(snapshot.clone(), dimension, selected.clone(), window, cx);
+        })
+        .child(cell(
+            number_width,
+            pill((index + 1).to_string(), None, theme.primary),
+        ))
+        .child(column(1.55, label))
+        .child(column(
+            1.1,
+            pill(outbound, Some(IconName::Globe), theme.primary),
+        ))
+        .child(column(
+            0.93,
+            div()
+                .text_sm()
+                .child(format!("↑  {}", bytes(counts.upload))),
+        ))
+        .child(column(
+            0.93,
+            div()
+                .text_sm()
+                .child(format!("↓  {}", bytes(counts.download))),
+        ))
+        .child(column(
+            0.93,
+            div().font_semibold().child(bytes(total(counts))),
+        ))
+        .child(column(
+            1.3,
+            h_flex()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .h(px(8.))
+                        .rounded_full()
+                        .bg(theme.muted)
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(share))
+                                .rounded_full()
+                                .bg(gradient(theme.primary.opacity(0.5), theme.primary, 90.)),
+                        ),
+                )
+                .child(
+                    div()
+                        .w(px(48.))
+                        .flex_shrink_0()
+                        .text_right()
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child(format!("{:.1}%", share * 100.)),
+                ),
+        ))
 }
 
 fn chart_heading(icon: IconName, title: &'static str, theme: &Theme) -> Div {
@@ -947,6 +1003,43 @@ impl Render for Details {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rank_order_follows_the_selected_sort_and_dimension() {
+        use viabox_core::stats::{ConnectionLabels, Observation, TrafficStore};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("traffic.sqlite3");
+        let mut store = TrafficStore::open(&path).unwrap();
+
+        for (id, upload, download) in [("a", 20, 0), ("b", 5, 100), ("c", 5, 100)] {
+            let frame = Observation::Snapshot {
+                id: id.into(),
+                labels: ConnectionLabels {
+                    domain: Some(format!("{id}.test")),
+                    outbound: "direct".into(),
+                    ..Default::default()
+                },
+                total: Totals { upload, download },
+            };
+            store.apply("run", 0, &[frame]).unwrap();
+        }
+
+        let mut page = StatisticsPage::new();
+        page.snapshot = Some(Arc::new(
+            TrafficReport::open(&path, -3_600_000, 3_600_000).unwrap(),
+        ));
+        page.sort_ranks();
+        assert_eq!(&*page.rank_order, &[1, 2, 0]);
+
+        page.traffic_sort = Some((TrafficSort::Upload, SortDirection::Descending));
+        page.sort_ranks();
+        assert_eq!(&*page.rank_order, &[0, 1, 2]);
+
+        page.tab = 1;
+        page.sort_ranks();
+        assert_eq!(&*page.rank_order, &[0]);
+    }
 
     #[test]
     fn statistics_display_names_keep_raw_filters_separate_from_labels() {
