@@ -98,9 +98,8 @@ impl TrafficReport {
         let tx = db.transaction()?;
         let hourly = tx
             .prepare(
-                "SELECT min(minute_ms), sum(upload), sum(download) FROM traffic
-             WHERE minute_ms >= ?1 AND minute_ms < ?2
-             GROUP BY (minute_ms - ?1) / 3600000 ORDER BY 1",
+                "SELECT hour_ms,sum(upload),sum(download) FROM traffic_hourly
+                 WHERE hour_ms >= ?1 AND hour_ms < ?2 GROUP BY hour_ms ORDER BY hour_ms",
             )?
             .query_map(params![from_ms, until_ms], |row| {
                 Ok((row.get(0)?, Counters::read(row, 1, 2)?))
@@ -112,23 +111,29 @@ impl TrafficReport {
              SELECT traffic_host(coalesce(c.domain, ''), c.destination) AS host,
                     c.destination AS address, c.outbound AS node,
                     coalesce(trim(c.rule), '') AS rule, coalesce(c.process, '') AS process,
-                    coalesce(nullif(json_extract(c.groups, '$[0]'), ''), c.outbound) AS via,
-                    sum(c.upload) AS up, sum(c.download) AS down
-             FROM traffic c
-             WHERE c.minute_ms >= ?1 AND c.minute_ms < ?2
-             GROUP BY 1, 2, 3, 4, 5, 6",
+                    c.via,
+                    t.up, t.down
+             FROM (
+                 SELECT label_id, sum(m.upload) AS up, sum(m.download) AS down
+                 FROM connections m
+                 WHERE hour_ms >= ?1 AND hour_ms < ?2 GROUP BY label_id
+             ) t JOIN labels c USING(label_id)",
             params![from_ms, until_ms],
         )?;
+        let distribution = tx
+            .prepare(
+                "SELECT via,sum(upload),sum(download) FROM traffic_hourly
+                 WHERE hour_ms >= ?1 AND hour_ms < ?2 GROUP BY via
+                 ORDER BY sum(upload + download) DESC, via",
+            )?
+            .query_map(params![from_ms, until_ms], |row| {
+                Ok((row.get(0)?, Counters::read(row, 1, 2)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
         tx.commit()?;
 
         let mut total = Counters::default();
-        let distribution = db
-            .prepare(
-                "SELECT via, sum(up), sum(down) FROM flows GROUP BY via
-             ORDER BY sum(up + down) DESC, via",
-            )?
-            .query_map([], |row| Ok((row.get(0)?, Counters::read(row, 1, 2)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+
         for (_, counts) in &distribution {
             total = total.checked_add(*counts)?;
         }
@@ -285,7 +290,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("traffic.sqlite3");
         let mut store = TrafficStore::open(&path).unwrap();
-        let empty = TrafficReport::open(&path, 0, 180_000).unwrap();
+        let empty = TrafficReport::open(&path, crate::local_hour(0).unwrap(), 3_600_000).unwrap();
         assert!(empty.domains.is_empty());
         assert_eq!(empty.total, Counters::default());
 
@@ -296,7 +301,7 @@ mod tests {
                 &[sample(1, "a.test", "192.0.2.1:80", "direct", "", 10)],
             )
             .unwrap();
-        let report = TrafficReport::open(&path, 0, 180_000).unwrap();
+        let report = TrafficReport::open(&path, crate::local_hour(0).unwrap(), 3_600_000).unwrap();
         store
             .apply(
                 "run",
@@ -314,7 +319,8 @@ mod tests {
         assert_eq!(page.rows[0].total.download, 10);
         assert_eq!(page.rows[0].total, report.nodes[0].total);
 
-        let refreshed = TrafficReport::open(&path, 0, 180_000).unwrap();
+        let refreshed =
+            TrafficReport::open(&path, crate::local_hour(0).unwrap(), 3_600_000).unwrap();
         assert_eq!(
             refreshed.total,
             Counters {
@@ -336,6 +342,17 @@ mod tests {
                  epoch TEXT, id TEXT, domain TEXT, destination TEXT, rule TEXT, outbound TEXT,
                  chain TEXT, groups TEXT, upload INTEGER, download INTEGER, PRIMARY KEY (epoch, id)
              );
+             CREATE TABLE gaps (epoch TEXT, from_ms INTEGER, until_ms INTEGER);
+             CREATE TABLE traffic_minutes (
+                 epoch TEXT, id TEXT, minute_ms INTEGER, upload INTEGER, download INTEGER,
+                 PRIMARY KEY(epoch,id,minute_ms), FOREIGN KEY(epoch,id) REFERENCES connections(epoch,id)
+             );
+             INSERT INTO connections VALUES ('run','a','site.test','192.0.2.1:443','','direct','[]','[]',2,20);
+             INSERT INTO traffic_minutes VALUES ('run','a',3600000,2,20);
+             CREATE TABLE member_totals(parent TEXT,tag TEXT,upload INTEGER,download INTEGER,PRIMARY KEY(parent,tag));
+             CREATE TABLE member_daily(day INTEGER,parent TEXT,tag TEXT,upload INTEGER,download INTEGER,PRIMARY KEY(day,parent,tag));
+             INSERT INTO member_totals VALUES('','direct',3,30);
+             INSERT INTO member_daily VALUES(1,'','direct',1,10),(2,'','direct',2,20);
              CREATE TABLE traffic_hourly (
                  minute_ms INTEGER, domain TEXT, destination TEXT, rule TEXT, outbound TEXT,
                  chain TEXT, groups TEXT, upload INTEGER, download INTEGER
@@ -348,17 +365,78 @@ mod tests {
         drop(old);
 
         drop(TrafficStore::open(&path).unwrap());
-        let store = TrafficStore::open(&path).unwrap();
-        let report = TrafficReport::build(store.db, 0, 180_000).unwrap();
-
-        assert_eq!(report.total.download, 10);
+        let mut store = TrafficStore::open(&path).unwrap();
+        let old_tables: i64 = store.db.query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name IN ('traffic_minutes', 'gaps', 'old_connections', 'member_daily')",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(old_tables, 0);
+        let auto_vacuum: i64 = store
+            .db
+            .query_row("PRAGMA auto_vacuum", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(auto_vacuum, 1);
+        let start = crate::local_hour(0).unwrap();
+        let report = TrafficReport::open(&path, start, start + 7_200_000).unwrap();
+        assert_eq!(report.total.download, 30);
+        assert_eq!(report.hourly.len(), 2);
+        let member = store
+            .db
+            .query_row(
+                "SELECT download,today_down FROM member_totals WHERE tag='direct'",
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .unwrap();
+        assert_eq!(member, (30, 20));
+        assert!(!store.expire_batch(start + 3_600_000).unwrap());
+        assert_eq!(store.totals(&crate::Query::default()).unwrap().download, 20);
+        assert_eq!(
+            TrafficReport::open(&path, start, start + 3_600_000)
+                .unwrap()
+                .total
+                .download,
+            0
+        );
         assert_eq!(report.processes.len(), 1);
         assert_eq!(report.processes[0].key, "");
         assert_eq!(report.processes[0].total, report.total);
     }
 
     #[test]
-    fn process_paths_survive_compaction_and_split_each_detail_view() {
+    fn normalized_minute_history_merges_by_hour_and_keeps_process_labels() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("traffic.sqlite3");
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(
+            "CREATE TABLE labels(label_id INTEGER PRIMARY KEY,domain TEXT,destination TEXT,rule TEXT,
+                outbound TEXT,chain TEXT,groups TEXT,process TEXT);
+             CREATE TABLE connections(connection_id INTEGER PRIMARY KEY,label_id INTEGER REFERENCES labels);
+             CREATE TABLE traffic_minutes(minute_ms INTEGER,connection_id INTEGER REFERENCES connections,
+                upload INTEGER,download INTEGER);
+             INSERT INTO labels VALUES(1,'one.test','192.0.2.1:443',NULL,'direct','[]','[]','/browser');
+             INSERT INTO connections VALUES(1,1);
+             INSERT INTO traffic_minutes VALUES(0,1,1,10),(60000,1,2,20);",
+        ).unwrap();
+        drop(old);
+
+        let store = TrafficStore::open(&path).unwrap();
+        let start = crate::local_hour(0).unwrap();
+        let report = TrafficReport::build(store.db, start, start + 3_600_000).unwrap();
+        assert_eq!(
+            report.total,
+            Counters {
+                upload: 3,
+                download: 30
+            }
+        );
+        assert_eq!(report.hourly, vec![(start, report.total)]);
+        assert_eq!(report.processes[0].key, "/browser");
+        assert_eq!(report.processes[0].total, report.total);
+    }
+
+    #[test]
+    fn process_paths_split_each_detail_view() {
         let mut store = TrafficStore::open(":memory:").unwrap();
         let mut observations = Vec::new();
 
@@ -383,7 +461,6 @@ mod tests {
         }
 
         store.apply("test", 60_000, &observations).unwrap();
-        store.compact_batch(120_000).unwrap();
 
         assert_eq!(
             store
@@ -392,7 +469,8 @@ mod tests {
                 .len(),
             3
         );
-        let report = TrafficReport::build(store.db, 0, 180_000).unwrap();
+        let report =
+            TrafficReport::build(store.db, crate::local_hour(60_000).unwrap(), 3_600_000).unwrap();
         assert_eq!(report.total.download, 9);
         assert_eq!(report.ranks(RankBy::Process).len(), 3);
 
@@ -432,7 +510,7 @@ mod tests {
         store
             .apply(
                 "run",
-                120_000,
+                3_600_000,
                 &[sample(
                     6,
                     "outside.test",
@@ -443,7 +521,8 @@ mod tests {
                 )],
             )
             .unwrap();
-        let report = TrafficReport::build(store.db, 60_000, 120_000).unwrap();
+        let start = crate::local_hour(0).unwrap();
+        let report = TrafficReport::build(store.db, start, start + 3_600_000).unwrap();
         assert_eq!(
             report.total,
             Counters {
@@ -451,7 +530,7 @@ mod tests {
                 download: 38
             }
         );
-        assert_eq!(report.hourly, vec![(60_000, report.total)]);
+        assert_eq!(report.hourly, vec![(start, report.total)]);
         let host = report
             .domains
             .iter()
@@ -485,6 +564,56 @@ mod tests {
     }
 
     #[test]
+    fn hourly_totals_count_each_connection_once_under_the_outer_group() {
+        let mut store = TrafficStore::open(":memory:").unwrap();
+        let mut first = sample(1, "one.test", "192.0.2.1:443", "node", "rule", 10);
+        let mut second = sample(2, "two.test", "192.0.2.2:443", "node", "rule", 15);
+
+        for event in [&mut first, &mut second] {
+            if let Observation::Snapshot { labels, .. } = event {
+                labels.chain = vec!["node".into(), "inner".into(), "outer".into()];
+                labels.groups = vec!["inner".into(), "outer".into()];
+            }
+        }
+
+        let start = crate::local_hour(86_400_000).unwrap();
+        store.apply("run", start, &[first.clone(), second]).unwrap();
+        let delta = Observation::Delta {
+            id: "1".into(),
+            delta: Counters {
+                upload: 0,
+                download: 5,
+            },
+        };
+        store
+            .apply("run", start + 60_000, &[delta.clone(), first])
+            .unwrap();
+        store.apply("run", start + 3_600_000, &[delta]).unwrap();
+        let count: i64 = store
+            .db
+            .query_row("SELECT count(*) FROM traffic_hourly", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 2);
+        let active: i64 = store
+            .db
+            .query_row(
+                "SELECT count(*) FROM connections WHERE epoch='run' AND id='1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(active, 1);
+
+        let report = TrafficReport::build(store.db, start, start + 7_200_000).unwrap();
+        assert_eq!(report.hourly[0].1.download, 30);
+        assert_eq!(report.hourly[1].1.download, 5);
+        assert_eq!(report.total.download, 35);
+        assert_eq!(report.distribution, vec![("outer".into(), report.total)]);
+        assert_eq!(report.nodes[0].total, report.total);
+        assert_eq!(report.nodes[0].primary, "outer");
+    }
+
+    #[test]
     fn paging_has_stable_ties_and_search_includes_later_pages() {
         let mut store = TrafficStore::open(":memory:").unwrap();
         let observations = (0..51)
@@ -500,7 +629,8 @@ mod tests {
             })
             .collect::<Vec<_>>();
         store.apply("run", 0, &observations).unwrap();
-        let report = TrafficReport::build(store.db, 0, 60_000).unwrap();
+        let report =
+            TrafficReport::build(store.db, crate::local_hour(0).unwrap(), 3_600_000).unwrap();
         assert_eq!(report.nodes[0].targets, 51);
         let first = report.details(RankBy::Node, "direct", "", 0).unwrap();
         assert_eq!(first.rows.len(), 50);

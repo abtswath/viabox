@@ -14,7 +14,7 @@ use viabox_sing_box::{
     ApiClient, ApiError, Engine, EngineError, EngineExit, EngineOptions, StartPermissions,
     wait_exit,
 };
-use viabox_stats::{Bucket, Counters, Dimension, Gap, MemberBucket, Query, TrafficStore};
+use viabox_stats::{Bucket, Counters, Dimension, MemberBucket, Query, TrafficStore};
 
 use crate::{
     ConfigPreview, GroupMember, Id, Location, OutboundMode, Profile, RefreshReport,
@@ -416,10 +416,6 @@ impl Core {
 
     pub fn traffic(&self, query: &Query, dimension: Dimension) -> Result<Vec<Bucket>, CoreError> {
         Ok(self.lock_statistics()?.query(query, dimension)?)
-    }
-
-    pub fn traffic_gaps(&self) -> Result<Vec<Gap>, CoreError> {
-        Ok(self.lock_statistics()?.gaps()?)
     }
 
     pub fn member_traffic(

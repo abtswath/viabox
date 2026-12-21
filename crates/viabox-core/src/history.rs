@@ -11,7 +11,7 @@ use tokio::{
 use viabox_sing_box::{
     ApiClient, Connection, ConnectionEventType, ConnectionEvents, EngineExit, wait_exit,
 };
-use viabox_stats::{ConnectionLabels, Counters, Gap, Observation, TrafficStore};
+use viabox_stats::{ConnectionLabels, Counters, Observation, TrafficStore};
 
 #[derive(Clone)]
 pub struct Traffic {
@@ -55,7 +55,6 @@ pub(crate) async fn observe(
     mut exit: watch::Receiver<Option<EngineExit>>,
 ) {
     let mut view = ConnectionView::default();
-    let mut gap_start = None;
     let mut retry = INTERVAL;
     loop {
         let stream = tokio::select! {
@@ -86,17 +85,6 @@ pub(crate) async fn observe(
                     {
                         break Err(error);
                     }
-                    if let Some(from_ms) = gap_start.take() {
-                        record_gap(
-                            store.clone(),
-                            Gap {
-                                epoch: epoch.clone(),
-                                from_ms,
-                                until_ms: now,
-                            },
-                        )
-                        .await;
-                    }
                     retry = INTERVAL;
                     update_view(&mut view, frame, now);
                     updates.send_replace(view.clone());
@@ -106,13 +94,9 @@ pub(crate) async fn observe(
             Err(_) => Err("connection stream did not open before its deadline".into()),
         };
         if disconnected.is_ok() || exit.borrow().is_some() {
-            if gap_start.is_none() && !view.active.is_empty() {
-                gap_start = view.updated_at_ms;
-            }
             break;
         }
 
-        gap_start.get_or_insert_with(now_ms);
         view.online = false;
         view.error = disconnected.err();
         updates.send_replace(view.clone());
@@ -122,17 +106,6 @@ pub(crate) async fn observe(
             }
             _ = wait_exit(&mut exit) => break,
         }
-    }
-    if let Some(from_ms) = gap_start {
-        record_gap(
-            store,
-            Gap {
-                epoch,
-                from_ms,
-                until_ms: now_ms(),
-            },
-        )
-        .await;
     }
     view.online = false;
     view.active.clear();
@@ -256,15 +229,6 @@ async fn persist(
     })
     .await
     .map_err(|error| error.to_string())?
-}
-
-async fn record_gap(store: Store, gap: Gap) {
-    let _ = tokio::task::spawn_blocking(move || {
-        if let Ok(store) = store.lock() {
-            let _ = store.record_gap(&gap);
-        }
-    })
-    .await;
 }
 
 pub(crate) fn now_ms() -> i64 {

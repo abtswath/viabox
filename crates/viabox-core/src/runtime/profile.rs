@@ -88,7 +88,7 @@ impl Core {
                 let more = {
                     let mut db = store.lock().map_err(|e| io::Error::other(e.to_string()))?;
                     match before {
-                        Some(before) => db.compact_batch(before)?,
+                        Some(before) => db.expire_batch(before)?,
                         None => {
                             db.clear()?;
                             false

@@ -181,7 +181,7 @@ impl Scheduler {
         if self.last_maintenance != Some(day) {
             self.last_maintenance = Some(day);
             if self.retention != 0 {
-                let cutoff = crate::state::start_of_day(day - i64::from(self.retention));
+                let cutoff = crate::state::start_of_day(day + 1 - i64::from(self.retention));
                 let task = core.maintain_statistics(Some(cutoff));
                 let events = events.clone();
                 tokio::spawn(async move {
