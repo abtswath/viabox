@@ -798,33 +798,7 @@ impl Details {
         cx.notify();
     }
 
-    fn subtitle(&self, detail: &Detail, state: &ProfileState) -> String {
-        match self.dimension {
-            RankBy::Domain | RankBy::Process => format!(
-                "{} · {}",
-                rank_name(state, RankBy::Node, &detail.node),
-                matched_rule(&detail.rule)
-            ),
-            RankBy::Node => format!(
-                "{} · {}",
-                tr("statistics.main_rule"),
-                matched_rule(&detail.rule)
-            ),
-            RankBy::Rule => format!(
-                "{} · {}",
-                tr("statistics.main_node"),
-                rank_name(state, RankBy::Node, &detail.node)
-            ),
-        }
-    }
-
-    fn detail_row(
-        &self,
-        index: usize,
-        detail: &Detail,
-        state: &ProfileState,
-        theme: &Theme,
-    ) -> impl IntoElement {
+    fn detail_row(&self, index: usize, detail: &Detail, theme: &Theme) -> impl IntoElement {
         let sum = total(self.rank.total);
         let share = if sum == 0 {
             0.
@@ -836,31 +810,9 @@ impl Details {
         } else {
             detail.target.clone()
         };
-        let subtitle = self.subtitle(detail, state);
-        let subtitle = if self.dimension == RankBy::Process {
-            subtitle
-        } else {
-            let process = rank_name(state, RankBy::Process, &detail.process);
-            if process_name(&process) == process {
-                format!("{process} · {subtitle}")
-            } else {
-                format!("{} · {subtitle} · {process}", process_name(&process))
-            }
-        };
 
-        row(theme, ("traffic-detail", index), 64.)
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1()
-                    .child(truncated_text(target).font_semibold())
-                    .child(
-                        truncated_text(subtitle)
-                            .text_xs()
-                            .text_color(theme.muted_foreground),
-                    ),
-            )
+        row(theme, ("traffic-detail", index), 54.)
+            .child(truncated_text(target).font_semibold().flex_1().min_w_0())
             .child(
                 v_flex()
                     .items_end()
@@ -909,7 +861,6 @@ impl Details {
 impl Render for Details {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let state = model(cx).read(cx);
         let totals = self.rank.total;
         let count_label = if self.dimension == RankBy::Domain {
             tr("statistics.endpoints")
@@ -961,7 +912,7 @@ impl Render for Details {
                     self.rows
                         .iter()
                         .enumerate()
-                        .map(|(i, row)| self.detail_row(i, row, state, theme)),
+                        .map(|(i, row)| self.detail_row(i, row, theme)),
                 ),
             )
             .children((self.rows.is_empty() && loading).then(|| {

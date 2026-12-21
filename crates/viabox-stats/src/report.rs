@@ -41,9 +41,6 @@ pub struct Rank {
 #[derive(Debug)]
 pub struct Detail {
     pub target: String,
-    pub process: String,
-    pub node: String,
-    pub rule: String,
     pub total: Counters,
 }
 
@@ -176,20 +173,11 @@ impl TrafficReport {
             "host"
         };
         let sql = format!(
-            "WITH paths AS (
-                SELECT {target} AS target, node, rule, process, sum(up) AS u, sum(down) AS d,
-                       max(instr(lower(host), ?2) > 0 OR instr(lower(address), ?2) > 0 OR instr(lower(process), ?2) > 0) AS hit
-                FROM flows WHERE {filter} = ?1
-                GROUP BY 1, 2, 3, 4
-             ), ranked AS (
-                SELECT target, node, rule, process, sum(u) OVER w AS upload, sum(d) OVER w AS download,
-                       max(hit) OVER w AS found,
-                       row_number() OVER (PARTITION BY target, process ORDER BY u + d DESC, node, rule) AS position
-                FROM paths WINDOW w AS (PARTITION BY target, process)
-             )
-             SELECT target, node, rule, upload, download, process FROM ranked
-             WHERE position = 1 AND found
-             ORDER BY upload + download DESC, target, process LIMIT ?3 OFFSET ?4"
+            "SELECT {target} AS target, sum(up) AS upload, sum(down) AS download
+             FROM flows WHERE {filter} = ?1
+             GROUP BY {target}
+             HAVING max(instr(lower({target}), ?2) > 0 OR instr(lower(address), ?2) > 0)
+             ORDER BY upload + download DESC, target LIMIT ?3 OFFSET ?4"
         );
         let db = self.db.lock().unwrap_or_else(|error| error.into_inner());
         let mut statement = db.prepare_cached(&sql)?;
@@ -204,10 +192,7 @@ impl TrafficReport {
                 |row| {
                     Ok(Detail {
                         target: row.get(0)?,
-                        process: row.get(5)?,
-                        node: row.get(1)?,
-                        rule: row.get(2)?,
-                        total: Counters::read(row, 3, 4)?,
+                        total: Counters::read(row, 1, 2)?,
                     })
                 },
             )?
@@ -436,7 +421,7 @@ mod tests {
     }
 
     #[test]
-    fn process_paths_split_each_detail_view() {
+    fn process_ranks_stay_separate_while_details_merge_matching_targets() {
         let mut store = TrafficStore::open(":memory:").unwrap();
         let mut observations = Vec::new();
 
@@ -481,13 +466,11 @@ mod tests {
             assert_eq!(ranks[0].targets, 1);
 
             let details = report.details(dimension, &ranks[0].key, "", 0).unwrap();
-            assert_eq!(details.rows.len(), 3);
-            assert_eq!(details.rows[0].process, "/b/browser");
-            assert_eq!(details.rows[0].total.download, 5);
+            assert_eq!(details.rows.len(), 1);
+            assert_eq!(details.rows[0].total, report.total);
 
             let filtered = report.details(dimension, &ranks[0].key, "/b/", 0).unwrap();
-            assert_eq!(filtered.rows.len(), 1);
-            assert_eq!(filtered.rows[0].process, "/b/browser");
+            assert!(filtered.rows.is_empty());
         }
     }
 
@@ -545,22 +528,22 @@ mod tests {
         assert_eq!(addresses.len(), 2);
         assert_eq!(addresses[0].target, "192.0.2.2:443");
         assert_eq!(addresses[0].total.download, 16);
-        assert_eq!(addresses[0].rule, "b");
+        assert_eq!(addresses[1].total.download, 14);
         let nodes = report
             .details(RankBy::Node, "node-1", "192.0.2.1", 0)
             .unwrap()
             .rows;
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].target, "site.test");
-        assert_eq!(nodes[0].rule, "a");
+        assert_eq!(nodes[0].total.upload, 3);
         assert_eq!(nodes[0].total.download, 21);
         let rules = report.details(RankBy::Rule, "a", "SITE", 0).unwrap().rows;
         assert_eq!(rules.len(), 1);
-        assert_eq!(rules[0].node, "node-1");
+        assert_eq!(rules[0].target, "site.test");
         assert_eq!(rules[0].total.download, 20);
         let direct = report.details(RankBy::Rule, "", "", 0).unwrap().rows;
         assert_eq!(direct[0].target, "2001:db8::1");
-        assert_eq!(direct[0].node, "direct");
+        assert_eq!(direct[0].total.download, 8);
     }
 
     #[test]
